@@ -196,6 +196,38 @@ def test_mixed_question_answers_and_refers(desk):
     assert any(o.key == "isss" for o in r.referrals)
 
 
+def test_route_splits_two_in_one_question():
+    r = route("can i get a travel signature on my i-20 and also when do aid refunds come out")
+    assert [o.key for o in r.referrals] == ["isss"] and r.is_financial_aid
+    assert r.aid_part == "when do aid refunds come out"
+    # "refunds" next to an ISS topic is an aid topic; next to a billing topic it is Student Accounts'
+    assert route("I-20 travel signature, and also when do refunds come out?").is_financial_aid
+    assert route("Are refunds sent by direct deposit?").refer_only
+    # an aid-only question with "and" in it is left whole
+    assert route("Do loans and grants count toward my aid?").aid_part == "Do loans and grants count toward my aid?"
+
+
+class _RecordingRetriever:
+    def __init__(self, inner):
+        self.inner, self.queries = inner, []
+
+    def search(self, query, k=5):
+        self.queries.append(query)
+        return self.inner.search(query, k)
+
+
+def test_two_in_one_answers_aid_part_and_refers_the_rest(store, settings):
+    retriever = _RecordingRetriever(store)
+    d = AidDesk(retriever, None, "extractive", settings)
+    r = d.ask("Can I get a travel signature on my I-20, and also how often are refunds processed?")
+    # only the aid part is retrieved and answered...
+    assert retriever.queries == ["how often are refunds processed?"]
+    assert r.status == "answered" and r.citations and "weekly" in r.text.lower()
+    # ...and the I-20 part still gets the ISS referral card
+    assert [o.key for o in r.referrals] == ["isss"]
+    assert r.question.startswith("Can I get a travel signature")  # the log keeps the full question
+
+
 def test_route_plain_aid_question():
     rt = route("What happens if my FAFSA is selected for verification?")
     assert rt.is_financial_aid and not rt.referrals

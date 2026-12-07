@@ -159,21 +159,24 @@ class AidDesk:
             return Result("referred", text, question, referrals=r.referrals, handoff_reason="referral",
                           pii_redacted=had_pii, mode=self.mode)
 
-        hits = self.retriever.search(question, self.s.top_k)
+        # Two-in-one ("I-20 signature and also when do refunds come out?"): answer only the aid
+        # part here; the other office's part is covered by its referral card (r.referrals).
+        aid_q = r.aid_part or question
+        hits = self.retriever.search(aid_q, self.s.top_k)
         top = hits[0].score if hits else 0.0
-        if not self._retrieval_confident(question, hits):
+        if not self._retrieval_confident(aid_q, hits):
             return self._handoff("low_retrieval", question, top, had_pii, r.referrals)
 
         if self.llm is not None:
             try:
-                text, confident, cites = self._generate(question, hits)
+                text, confident, cites = self._generate(aid_q, hits)
             except Exception as e:  # rate limit (429), timeout, outage: hand off, never crash
                 res = self._handoff("llm_unavailable", question, top, had_pii, r.referrals)
                 res.error, res.rate_limited = f"{type(e).__name__}: {e}"[:300], is_rate_limit(e)
                 res.retry_after = retry_after(e)
                 return res
         else:
-            text, confident, cites = self._extractive(question, hits)
+            text, confident, cites = self._extractive(aid_q, hits)
         if not confident or not cites:
             return self._handoff("model_unsure", question, top, had_pii, r.referrals)
 

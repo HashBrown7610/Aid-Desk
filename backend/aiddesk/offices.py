@@ -35,6 +35,8 @@ class Office:
 ONEDEPAUL_LOCATION = "OneDePaul, Lincoln Park Campus: Schmitt Academic Center (SAC) Suite 101, 2320 N Kenmore Ave"
 ONEDEPAUL_PORTAL = "https://my.depaul.edu/mydepaul/s/contact-support-public"
 
+REFUND = r"\brefunds?\b"  # shared with Student Accounts; see route()
+
 FINANCIAL_AID = Office(
     key="finaid",
     name="Office of Financial Aid (via OneDePaul)",
@@ -46,7 +48,7 @@ FINANCIAL_AID = Office(
         r"\bscholarships?\b", r"\bdisburs", r"\bSAI\b", r"student aid index", r"\bwork[- ]?study\b",
         r"\bverification\b", r"\bMAP grant\b", r"\bSAP\b", r"satisfactory academic progress",
         r"\bcost of attendance\b", r"\bentrance counseling\b", r"\bmpn\b", r"\bplus loan\b",
-        r"\bhalf[- ]time\b", r"\bfull[- ]time\b", r"\bcensus date\b", r"\brefund\b",
+        r"\bhalf[- ]time\b", r"\bfull[- ]time\b", r"\bcensus date\b", REFUND,
     ),
 )
 
@@ -97,6 +99,7 @@ ALL_OFFICES = {o.key: o for o in (FINANCIAL_AID, *REFERRAL_OFFICES)}
 class Route:
     referrals: list[Office]       # other offices this question belongs to (best first)
     is_financial_aid: bool        # question also contains financial-aid topics
+    aid_part: str = ""            # the financial-aid part of a two-in-one question (else the question)
 
     @property
     def refer_only(self) -> bool:
@@ -114,8 +117,37 @@ def route(question: str) -> Route:
         for p in o.patterns:
             rest = re.sub(p, " ", rest, flags=re.I)
     fa_hits = FINANCIAL_AID.matches(rest)
-    # "refund" alone is shared with Student Accounts; it should not by itself mark FA
-    is_fa = any(p != r"\brefund\b" for p in fa_hits)
+    # "refund" alone is shared with Student Accounts; when that office matched too, it should
+    # not by itself mark FA. Next to another office (ISS, Registrar) it is an aid topic.
+    shares_refunds = any(o.key == "student_accounts" for o in referrals)
+    is_fa = any(p != REFUND or not shares_refunds for p in fa_hits)
     if not referrals and fa_hits:
         is_fa = True
-    return Route(referrals=referrals, is_financial_aid=is_fa)
+    aid_part = question
+    if referrals and is_fa:
+        aid_part = _aid_part(question, referrals) or re.sub(r"\s+", " ", rest).strip()
+    return Route(referrals=referrals, is_financial_aid=is_fa, aid_part=aid_part)
+
+
+# Clause boundaries in a two-in-one question: "...my I-20 and also when do refunds come out?"
+_CLAUSE_SEP = re.compile(r"(\s*(?:[?!.;,]+|\band also\b|\balso\b|\bbut\b|\bplus\b|\band\b)\s*)", re.I)
+
+
+def _aid_part(question: str, referrals: list[Office]) -> str:
+    """Drop the clauses that belong to another office; keep the rest in order. Returns "" if
+    the question doesn't split (one clause), so the caller can fall back."""
+    pieces = _CLAUSE_SEP.split(question)
+    clauses, seps = pieces[0::2], pieces[1::2] + [""]
+    if len([c for c in clauses if c.strip()]) < 2:
+        return ""
+    kept: list[str] = []
+    for clause, sep in zip(clauses, seps):
+        if not clause.strip() or any(o.matches(clause) for o in referrals):
+            continue
+        if kept:
+            kept.append(" and ")
+        kept.append(clause.strip())
+    text = "".join(kept).strip()
+    if text and question.rstrip().endswith("?"):
+        text += "?"
+    return text
