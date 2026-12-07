@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
@@ -16,6 +17,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.prompts import ChatPromptTemplate
 
 from .config import Settings, get_settings
+from .grounding import Grounded, Grounder, WindowIndex
 from .llm import get_chat_model, is_rate_limit, retry_after
 from .offices import FINANCIAL_AID, Office, route
 from .safety import is_account_specific, redact
@@ -24,6 +26,7 @@ from .usage import DailyCap
 
 Status = Literal["answered", "handoff", "referred"]
 CAPPED_MODE = "extractive (daily cap)"
+GROUNDING_FALLBACK_MODE = "extractive (grounding fallback)"
 
 
 class Retriever(Protocol):  # anything with this shape can replace FaissStore (e.g. DocuMind)
@@ -52,10 +55,22 @@ class Result:
     error: str | None = None              # internal only (LLM failure detail); never sent to the browser
     rate_limited: bool = False            # the LLM failure was a 429, so a retry later can succeed
     retry_after: float | None = None      # seconds the provider asked us to wait, if it said
+    raw_output: str | None = None         # internal only: the model's raw reply, for tracing in the eval
+    grounding: dict | None = None         # internal only: grounding-check outcome (path, dropped, re-cited)
 
     @property
     def show_handoff(self) -> bool:
         return self.handoff_office is not None
+
+
+@dataclass
+class Generated:
+    text: str                             # renumbered answer
+    confident: bool
+    cites: list[Citation]
+    raw: str = ""
+    grounding: Grounded | None = None
+    grounding_ms: float = 0.0
 
 
 HANDOFF_COPY = {
@@ -145,9 +160,16 @@ def _tokens(text: str) -> set[str]:
 
 
 class AidDesk:
-    def __init__(self, retriever: Retriever, llm: BaseChatModel | None, mode: str, settings: Settings):
+    def __init__(self, retriever: Retriever, llm: BaseChatModel | None, mode: str, settings: Settings,
+                 windows: WindowIndex | None = None):
         self.retriever, self.llm, self.mode, self.s = retriever, llm, mode, settings
         self.llm_cap = DailyCap(settings.llm_daily_cap)  # protects the Groq free-tier quota
+        # Grounding check needs an embedder; a retriever without one (e.g. DocuMind) skips it.
+        embedder = getattr(retriever, "embedder", None)
+        self.grounder = None
+        if settings.grounding and embedder is not None:
+            self.grounder = Grounder(windows or WindowIndex(embedder), settings.grounding_min_support,
+                                     settings.grounding_min_overlap, _tokens)
         self.prompt = ChatPromptTemplate.from_messages([("system", SYSTEM_PROMPT), ("human", USER_PROMPT)])
 
     @classmethod
@@ -156,7 +178,7 @@ class AidDesk:
         store = FaissStore.load(s.index_dir, s.fastembed_model)
         s.embedder = store.meta["embedder"]  # threshold must match how the index was built
         llm, mode = get_chat_model(s)
-        return cls(store, llm, mode, s)
+        return cls(store, llm, mode, s, WindowIndex.load(s.index_dir, store.embedder))
 
     @property
     def current_mode(self) -> str:
@@ -188,21 +210,37 @@ class AidDesk:
         # Only questions that passed gate 1 reach the LLM, so only they count towards the cap.
         use_llm = self.llm is not None and self.llm_cap.take()
         mode = self.mode if use_llm or self.llm is None else CAPPED_MODE
+        raw, grounding = None, None
         if use_llm:
             try:
-                text, confident, cites = self._generate(aid_q, hits, own_record=is_account_specific(question))
+                g = self._generate(aid_q, hits, own_record=is_account_specific(question))
             except Exception as e:  # rate limit (429), timeout, outage: hand off, never crash
                 res = self._handoff("llm_unavailable", question, top, had_pii, r.referrals, mode)
                 res.error, res.rate_limited = f"{type(e).__name__}: {e}"[:300], is_rate_limit(e)
                 res.retry_after = retry_after(e)
                 return res
+            raw = g.raw
+            if g.grounding is not None:
+                grounding = {"path": g.grounding.path, "checked": g.grounding.checked,
+                             "dropped": g.grounding.dropped, "recited": g.grounding.recited,
+                             "ms": round(g.grounding_ms, 1)}
+            if g.grounding is not None and g.grounding.path == "fallback":
+                # too much of the LLM answer was unsupported: quote the passages instead
+                text, confident, cites = self._extractive(aid_q, hits)
+                mode = GROUNDING_FALLBACK_MODE
+            else:
+                text, confident, cites = g.text, g.confident, g.cites
+                if g.grounding is not None:
+                    mode = f"{mode} (grounding: {g.grounding.path})"
         else:
             text, confident, cites = self._extractive(aid_q, hits)
         if not confident or not cites:
-            return self._handoff("model_unsure", question, top, had_pii, r.referrals, mode)
+            res = self._handoff("model_unsure", question, top, had_pii, r.referrals, mode)
+            res.raw_output, res.grounding = raw, grounding
+            return res
 
         res = Result("answered", text, question, citations=cites, referrals=r.referrals,
-                     top_score=top, pii_redacted=had_pii, mode=mode)
+                     top_score=top, pii_redacted=had_pii, mode=mode, raw_output=raw, grounding=grounding)
         if is_account_specific(question):
             res.handoff_office, res.handoff_reason = FINANCIAL_AID, "account_specific"
         return res
@@ -253,7 +291,7 @@ class AidDesk:
         text = re.sub(r"\[\d+(?:\s*,\s*\d+)*\]", sub, text)
         return tidy_citations(text), cites
 
-    def _generate(self, question: str, hits: list[Hit], own_record: bool = False) -> tuple[str, bool, list[Citation]]:
+    def _generate(self, question: str, hits: list[Hit], own_record: bool = False) -> Generated:
         context = "\n\n".join(
             f"[{i}] {h.title} ({h.url})\n{h.doc.page_content}" for i, h in enumerate(hits, 1)
         )
@@ -264,16 +302,27 @@ class AidDesk:
         # <think>...</think> is removed first, so JSON-looking text inside it can never be used.
         raw = msg.content if isinstance(msg.content, str) else "".join(
             p.get("text", "") for p in msg.content if isinstance(p, dict) and p.get("type", "text") == "text")
+        full_raw = raw
         raw = _THINK.sub("", raw)
         data = _parse_json(raw)
         if not data:
-            return "", False, []
-        answer = normalize_citations(str(data.get("answer", "")).strip())
-        used = [int(x) for x in data.get("used", []) if str(x).isdigit()]
-        used = used or [int(x) for x in re.findall(r"\[(\d+)\]", answer)]
+            return Generated("", False, [], raw=full_raw)
+        answer = tidy_citations(normalize_citations(str(data.get("answer", "")).strip()))
         confident = bool(data.get("confident")) and bool(answer)
+        grounded, ms = None, 0.0
+        if confident and self.grounder is not None:
+            t0 = time.perf_counter()
+            grounded = self.grounder.check(answer, hits)
+            ms = (time.perf_counter() - t0) * 1000
+            if grounded.path != "fallback":
+                answer = grounded.text
+        # Every [n] in the text counts as used (in order of appearance), plus any extra the model
+        # listed: a marker missing from "used" used to be silently deleted by _renumber.
+        in_text = [int(x) for x in re.findall(r"\[(\d+)\]", answer)]
+        listed = [] if grounded is not None else [int(x) for x in data.get("used", []) if str(x).isdigit()]
+        used = list(dict.fromkeys(in_text + listed))
         text, cites = self._renumber(answer, used, hits)
-        return text, confident, cites
+        return Generated(text, confident, cites, raw=full_raw, grounding=grounded, grounding_ms=ms)
 
     def _extractive(self, question: str, hits: list[Hit]) -> tuple[str, bool, list[Citation]]:
         """No-LLM mode: quote the most relevant sentences, still cited and still gated.

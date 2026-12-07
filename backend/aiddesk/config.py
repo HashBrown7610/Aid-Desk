@@ -43,6 +43,16 @@ class Settings:
     # the retrieved passages (catches "Lincoln Park parking" matching "Lincoln Park campus").
     min_coverage: float = field(default_factory=lambda: float(_env("AIDDESK_MIN_COVERAGE", "0.5")))
 
+    # Post-generation grounding check (aiddesk/grounding.py): each LLM sentence must be supported
+    # by a retrieved passage (window similarity >= min_support, key-term overlap >= min_overlap,
+    # all numbers present). Tuned on the Dec 2026 eval sentences; see README KNOWN_ISSUES.
+    grounding: bool = field(default_factory=lambda: _env("AIDDESK_GROUNDING", "on").lower() not in {"0", "off", "false", "no"})
+    grounding_min_support_fastembed: float = field(
+        default_factory=lambda: float(_env("AIDDESK_GROUNDING_MIN_SUPPORT_FASTEMBED", "0.80")))
+    grounding_min_support_tfidf: float = field(
+        default_factory=lambda: float(_env("AIDDESK_GROUNDING_MIN_SUPPORT_TFIDF", "0.30")))
+    grounding_min_overlap: float = field(default_factory=lambda: float(_env("AIDDESK_GROUNDING_MIN_OVERLAP", "0.40")))
+
     # LLM provider: auto picks the first key it finds (groq > openai > anthropic);
     # "none" forces extractive mode (no LLM, still cited, still gated).
     llm_provider: str = field(default_factory=lambda: _env("AIDDESK_LLM", "auto"))
@@ -73,6 +83,10 @@ class Settings:
     @property
     def db_path(self) -> Path:
         return self.data_dir / "aiddesk.db"
+
+    @property
+    def grounding_min_support(self) -> float:
+        return self.grounding_min_support_tfidf if self.embedder == "tfidf" else self.grounding_min_support_fastembed
 
     @property
     def min_score(self) -> float:

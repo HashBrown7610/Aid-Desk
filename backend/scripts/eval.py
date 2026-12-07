@@ -53,6 +53,18 @@ def used_llm(r) -> bool:
     return r.status == "answered" or r.handoff_reason in {"model_unsure", "llm_unavailable"}
 
 
+def result_row(c: dict, got: str, hit: bool, r, hits, cov: float) -> dict:
+    """One saved row. raw_output is the model's reply before any parsing, citation clean-up or
+    grounding check, so a surprising answer can be traced back to what the model actually said."""
+    return {
+        "q": c["q"], "expect": c["expect"], "got": got, "pass": hit, "reason": r.handoff_reason,
+        "score": round(hits[0].score, 4) if hits else None, "coverage": round(cov, 2),
+        "citations": [{"n": x.n, "title": x.title, "url": x.url} for x in r.citations],
+        "referrals": [o.key for o in r.referrals], "text": r.text, "error": r.error,
+        "mode": r.mode, "grounding": r.grounding, "raw_output": r.raw_output,
+    }
+
+
 def ask_paced(desk, question: str, waits=(20, 40, 60, 90), sleep=time.sleep, log=print):
     """Ask, and if the LLM was rate-limited (HTTP 429), wait and retry. Uses the provider's
     Retry-After when it sent one, otherwise the next value in `waits`. Returns the last result."""
@@ -104,17 +116,19 @@ def main(argv: list[str] | None = None) -> None:
         cov = AidDesk.coverage(r.question, hits) if hits else 0.0
         extra = f"  score={hits[0].score:.3f} cov={cov:.2f}" if args.show_scores and hits else ""
         print(f"{'PASS' if hit else 'FAIL'}  expect={c['expect']:<22} got={got:<22}{extra}  {c['q']}")
-        rows.append({
-            "q": c["q"], "expect": c["expect"], "got": got, "pass": hit, "reason": r.handoff_reason,
-            "score": round(hits[0].score, 4) if hits else None, "coverage": round(cov, 2),
-            "citations": [{"n": x.n, "title": x.title, "url": x.url} for x in r.citations],
-            "referrals": [o.key for o in r.referrals], "text": r.text, "error": r.error,
-        })
+        rows.append(result_row(c, got, hit, r, hits, cov))
+        if r.grounding and r.grounding["path"] != "ok":
+            g = r.grounding
+            print(f"      grounding: {g['path']} (dropped {len(g['dropped'])}, re-cited {len(g['recited'])} "
+                  f"of {g['checked']})")
         if r.error:
             print(f"      LLM error: {r.error[:160]}")
         if pause and used_llm(r) and n < len(cases) - 1:
             time.sleep(pause)
     print(f"\n{ok}/{len(cases)} correct")
+    ms = sorted(r["grounding"]["ms"] for r in rows if r.get("grounding"))
+    if ms:
+        print(f"Grounding check: {len(ms)} answers, median {ms[len(ms) // 2]:.0f} ms, max {ms[-1]:.0f} ms")
     tokens = {m: {k: u[k] for k in ("input_tokens", "output_tokens", "total_tokens")}
               for m, u in usage.usage_metadata.items()}
     for m, u in tokens.items():
@@ -126,7 +140,10 @@ def main(argv: list[str] | None = None) -> None:
         "run_at": datetime.now().isoformat(timespec="seconds"), "question_file": qfile.name,
         "mode": desk.mode, "index": getattr(desk.retriever, "meta", {}),
         "thresholds": {"min_score": desk.s.min_score, "high_score": desk.s.high_score,
-                       "min_coverage": desk.s.min_coverage},
+                       "min_coverage": desk.s.min_coverage,
+                       "grounding": desk.grounder is not None,
+                       "grounding_min_support": desk.s.grounding_min_support,
+                       "grounding_min_overlap": desk.s.grounding_min_overlap},
         "correct": ok, "total": len(cases), "tokens": tokens, "rows": rows,
     }, indent=1, ensure_ascii=False), encoding="utf-8")
     print(f"Saved {out.relative_to(ROOT)}")

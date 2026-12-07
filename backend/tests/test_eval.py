@@ -1,3 +1,4 @@
+import json
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -46,3 +47,13 @@ def test_results_filename_has_timestamp_question_set_and_mode():
     assert results_path(qfile, groq, now) == RESULTS_DIR / "20261207-093005_eval_holdout_groq-llama-3.1-8b-instant.json"
     assert results_path(qfile, extractive, now).name == "20261207-093005_eval_holdout_extractive.json"
     assert RESULTS_DIR.parts[-2:] == ("scripts", "results")
+
+
+def test_result_row_keeps_raw_output_mode_and_grounding(desk):
+    from scripts.eval import result_row
+    r = desk.ask("When can I submit the FAFSA for 2027-28?")
+    r.raw_output, r.grounding = '{"answer": "x [1]"}', {"path": "trimmed", "dropped": ["y"]}
+    row = result_row({"q": "q", "expect": "answered"}, "answered", True, r, [], 0.0)
+    assert row["raw_output"] == '{"answer": "x [1]"}'
+    assert row["grounding"]["path"] == "trimmed" and row["mode"] == r.mode
+    json.dumps(row)  # saved as JSON

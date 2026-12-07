@@ -52,7 +52,10 @@ flowchart LR
     RET --> G1{Gate 1: score + coverage}
     G1 -- fail --> H[Staff handoff]
     G1 -- pass --> LLM[Grounded LLM, JSON + citations]
-    LLM --> G2{Gate 2: confident + cited}
+    LLM --> GC{Grounding check: each sentence vs its passage}
+    GC -- mostly unsupported --> EXT[Extractive quote]
+    GC -- kept / re-cited / trimmed --> G2{Gate 2: confident + cited}
+    EXT --> G2
     G2 -- fail --> H
     G2 -- pass --> ANS[Answer + sources]
     H & REF & ANS --> LOG[(SQLite log)]
@@ -67,7 +70,8 @@ aiddesk-web/
 ├── backend/                      Python API + RAG engine
 │   ├── aiddesk/
 │   │   ├── api.py                FastAPI routes (/api/ask, /api/feedback, /api/admin/*)
-│   │   ├── pipeline.py           redact → route → retrieve → gate → generate → gate
+│   │   ├── pipeline.py           redact → route → retrieve → gate → generate → ground → gate
+│   │   ├── grounding.py          post-generation check: sentence ↔ passage, no extra LLM calls
 │   │   ├── ingest.py             fetch public pages → chunk → embed → FAISS
 │   │   ├── store.py              thin FAISS store (swap for any retriever with .search)
 │   │   ├── embeddings.py         FastEmbed + TF-IDF fallback (LangChain Embeddings)
@@ -77,7 +81,7 @@ aiddesk-web/
 │   │   ├── escalations.py        SQLite interaction log
 │   │   └── config.py             settings from env / .env
 │   ├── scripts/eval.py           labelled questions for tuning thresholds
-│   ├── tests/                    87 pytest tests (offline)
+│   ├── tests/                    98 pytest tests (offline)
 │   ├── sources.yaml              the public pages to index
 │   └── Dockerfile
 └── frontend/                     React app
@@ -130,7 +134,7 @@ npm run dev                        # http://localhost:5173  (Vite proxies /api t
 Checks:
 
 ```bash
-cd backend && pytest -q                         # 87 tests, offline
+cd backend && pytest -q                         # 98 tests, offline
 cd backend && python -m scripts.eval --show-scores   # tune the confidence gate on the real index
 cd frontend && npm run lint && npm run build
 ```
@@ -237,18 +241,28 @@ Interactive docs: http://localhost:8000/docs
 ## KNOWN_ISSUES
 
 Found by checking every LLM answer in the eval against the passages it cites (gpt-oss-120b,
-December 2026). These are small wording drifts, not wrong facts; they are noted rather than
-patched with more prompt rules.
+December 2026). No wrong dates, amounts or deadlines have been seen; the problems are wording
+drifts and citations. Each run words answers differently, so a given drift may or may not
+appear in the next run. They are noted rather than patched with more prompt rules.
 
-- **Payout question reads "packaging" as "installments".** The page says DePaul "packages
-  financial aid throughout the academic year"; the answer says aid comes "in installments …
-  rather than as a single lump sum", which the page doesn't say.
+- **Payout question embellishes "packaging".** The page says DePaul "packages financial aid
+  throughout the academic year". Runs have added "in installments … rather than a single lump
+  sum", "you can see the disbursements…" and "disbursing the funds … as they are packaged",
+  none of which the page says. The grounding check now drops these sentences (see below).
 - **"Will" softened to "can".** For verification, the guide says Student Accounts *will* place
   a registration hold if you have a balance due; the answer says a hold "can be placed". The
   condition is kept, but the certainty is weakened.
-- **Empty definition of half-time.** The half-time answer adds "half-time enrollment means you
-  are taking enough credit hours to meet the university's minimum half-time requirement", a
-  circular definition that isn't from the pages (they give hour ranges instead).
+- **Made-up definition of half-time.** The half-time answer adds a definition the pages don't
+  give (they give hour ranges). It changes between runs: "enough credit hours to meet the
+  university's minimum half-time requirement" (circular), then "at least half of the full-time
+  credit load". Neither is caught by the grounding check; see below.
+- **Intent and requirements reworded.** "Complete it as soon as possible *to maximize aid
+  eligibility*" (the page: early filing improves your *chances of receiving the maximum
+  amount*); "the Office *requires you to update* … your FAFSA *each year*" (the page: if
+  information is wrong or changes, *inform the Office*). Not caught by the grounding check.
+- **Wrong page cited.** One run cited "Apply for Aid" for a sentence from the Verification
+  Guide, and "Apply for Aid" for a student-account sentence from "Financial Aid and
+  Eligibility". The grounding check now re-points such citations.
 - **Answers take about 3 seconds.** With gpt-oss-120b, five questions through `/api/ask`
   averaged 3.1 s (slowest 3.3 s). Almost all of it is the Groq call; retrieval and both
   confidence gates take about 0.03 s. Planned fix: stream the answer to the browser (SSE) so
@@ -278,6 +292,33 @@ Remaining failure types in the holdout sets (see Results):
 - **"My" questions add a staff card.** "What happens if my FAFSA is selected for verification?"
   is answered with sources *and* the staff handoff card, because "my … selected" looks
   account-specific.
+
+**Grounding check** (`aiddesk/grounding.py`, no extra LLM calls). After generation, each
+sentence of an LLM answer is compared with the passages: its closest 1–3-line window by
+embedding similarity (bge-small, threshold 0.80), plus key-term overlap ≥ 0.40 and every number
+present. A sentence whose cited page doesn't support it is re-pointed to a page that does; one
+no page supports is dropped; if more than a third of an answer is dropped, the question gets
+the extractive answer instead. The staff log's mode shows the path, e.g. `Groq · … (grounding:
+re-cited)` or `extractive (grounding fallback)`. Tuned on the Dec 2026 eval sentences: 0.80
+keeps every correct sentence (lowest 0.83) and catches the payout sentences (0.77–0.79) and
+the wrong-page citations; 0.84 and up start dropping correct ones. Cost: ~60 ms per answer
+locally (max ~170 ms; window embeddings are precomputed in `data/index/windows.npz`, 2.4 MB).
+Limits:
+
+- **Small drifts inside a sentence that otherwise repeats the passage are not caught**: the
+  half-time definition (0.85–0.88), "maximize aid eligibility" (0.88), "update each year" (0.86).
+  Embedding similarity can't see one invented clause in an otherwise copied sentence.
+- **An uncited made-up sentence can get a citation.** Sentences with no marker are given the
+  best-supporting page; the half-time definition scores 0.88 against the Complying page, so it
+  now shows as cited. Re-pointing on its own would not do this.
+- **The extractive fallback can be off-target.** For "How is financial aid paid out?" it quotes
+  the "need = Cost of Attendance − SAI" passage: accurate and cited, but not an answer. A
+  two-sentence answer falls back as soon as one sentence is dropped.
+- The threshold was tuned on today's flagged sentences, so it is not validated on unseen ones.
+
+Fixed: an `[n]` marker the model wrote in the text but left out of its `used` list was silently
+deleted, leaving that sentence uncited. Every marker in the text now counts as used. The eval
+also saves each answer's raw model output (`raw_output`) for tracing.
 
 Fixed: account-specific answers used to state facts about the student's own record ("Your Pell
 Grant was reduced because…"). A prompt rule, plus a note added to questions the safety check marks

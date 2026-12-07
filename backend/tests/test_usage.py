@@ -38,7 +38,7 @@ def test_answers_fall_back_to_extractive_once_the_cap_is_reached(store, settings
     d = AidDesk(store, llm, "fake-llm", settings)
     assert d.current_mode == "fake-llm"
     first = d.ask(Q)
-    assert first.mode == "fake-llm" and first.status == "answered"
+    assert first.mode.startswith("fake-llm") and first.status == "answered"
 
     calls = []
     d._generate = lambda *a, **k: calls.append(a)  # must not be reached past the cap

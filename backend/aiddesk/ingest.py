@@ -207,6 +207,8 @@ def main(argv: list[str] | None = None) -> None:
     print(f"Embedding {len(docs)} chunks with {args.embedder}...")
     store = FaissStore.build(docs, make_embedder(args.embedder, s.fastembed_model))
     store.save(args.out)
+    from .grounding import WindowIndex  # precompute grounding-check windows for the new index
+    WindowIndex.build(store.docs, store.embedder).save(args.out)
     print(f"Index written to {args.out}  ({store.meta['pages']} pages, {store.meta['chunks']} chunks)")
 
 

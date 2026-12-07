@@ -19,7 +19,8 @@ with DePaul. Keep the disclaimer, use no DePaul branding or colours, and never a
 - Styling uses the `sx` prop. If a component's styles get long, move them to `styles.js` next to `index.jsx`.
 
 ## Backend conventions
-- The pipeline order is the product: redact → route → retrieve → gate 1 → generate → gate 2.
+- The pipeline order is the product: redact → route → retrieve → gate 1 → generate → grounding
+  check (`grounding.py`, drops/re-cites unsupported sentences, extractive fallback) → gate 2.
   Never let an answer through without at least one citation.
 - Thresholds are in `aiddesk/config.py`. After changing them, run `python -m scripts.eval --show-scores`.
 - Office contacts are in `aiddesk/offices.py`. Pages to index are in `sources.yaml` (public URLs only).
