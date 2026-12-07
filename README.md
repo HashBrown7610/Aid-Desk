@@ -77,7 +77,7 @@ aiddesk-web/
 │   │   ├── escalations.py        SQLite interaction log
 │   │   └── config.py             settings from env / .env
 │   ├── scripts/eval.py           labelled questions for tuning thresholds
-│   ├── tests/                    79 pytest tests (offline)
+│   ├── tests/                    87 pytest tests (offline)
 │   ├── sources.yaml              the public pages to index
 │   └── Dockerfile
 └── frontend/                     React app
@@ -130,7 +130,7 @@ npm run dev                        # http://localhost:5173  (Vite proxies /api t
 Checks:
 
 ```bash
-cd backend && pytest -q                         # 79 tests, offline
+cd backend && pytest -q                         # 87 tests, offline
 cd backend && python -m scripts.eval --show-scores   # tune the confidence gate on the real index
 cd frontend && npm run lint && npm run build
 ```
@@ -199,8 +199,17 @@ Limits of Render's free instance (512 MB RAM, 0.1 CPU):
 - **Per-visitor rate limit.** `/api/ask` and `/api/feedback` each allow 10 requests per minute
   per IP (`AIDDESK_RATE_LIMIT_PER_MIN`, 0 turns it off), to protect the Groq free-tier quota.
   Over the limit the API returns 429 and the chat shows a "sending messages too quickly" note.
-  The IP comes from the first `X-Forwarded-For` entry (Render's proxy), which a client can fake,
-  and the counts live in memory, so this is a cost guard, not a security control.
+  The IP is read from `X-Forwarded-For`, counting `AIDDESK_TRUSTED_PROXY_HOPS` entries from the
+  right (default 1, Render's proxy). Entries further left come from the client and are ignored,
+  so a fake header doesn't get around the limit. If the deployed limit looks shared between
+  visitors or easy to dodge, check what Render actually sends and adjust the hop count. Counts live
+  in memory and reset on restart.
+- **Daily LLM cap.** At most `AIDDESK_LLM_DAILY_CAP` Groq calls per UTC day (default 800, below
+  the free tier's 1,000 requests/day; 0 = no cap). Only questions that pass the first confidence
+  gate count. Once the cap is reached, answers switch to extractive mode (still cited and gated)
+  until midnight UTC; they are logged with mode `extractive (daily cap)`, and `/api/health`
+  reports that mode plus `llm_daily_cap` (`used`, `limit`, `reached`). The count is in memory,
+  so a mid-day restart starts it from zero.
 - **The staff log resets.** The SQLite log lives on the container's disk, which free instances
   lose on every restart, sleep and redeploy. Swap `escalations.py` for Supabase/Postgres if
   it needs to persist.

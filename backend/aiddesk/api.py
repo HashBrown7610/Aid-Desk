@@ -100,7 +100,7 @@ def require_desk() -> AidDesk:
 def rate_limited(bucket: str):
     """Dependency: 429 with a friendly message once a visitor goes over the per-minute limit."""
     def check(request: Request) -> None:
-        wait = limiter.check(client_ip(request), bucket)
+        wait = limiter.check(client_ip(request, settings.trusted_proxy_hops), bucket)
         if wait is not None:
             raise HTTPException(429, RATE_LIMIT_MESSAGE, headers=retry_after_header(wait))
     return check
@@ -122,7 +122,8 @@ def health():
         "ok": desk is not None and not llm_error,
         "error": state["error"] or llm_error,
         "llm_error": llm_error,
-        "mode": desk.mode if desk else None,
+        "mode": desk.current_mode if desk else None,  # "extractive (daily cap)" once the cap is hit
+        "llm_daily_cap": desk.llm_cap.status() if desk and desk.llm is not None else None,
         "index": {k: meta.get(k) for k in ("pages", "chunks", "built_at", "embedder")},
         "admin_protected": bool(settings.admin_password),
         "version": __version__,

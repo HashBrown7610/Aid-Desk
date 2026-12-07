@@ -49,7 +49,9 @@ Next, in order:
    ~280 MB locally; keep 1 worker), 0.1 CPU, sleeps after 15 min idle (cold start est. 1–1.5 min),
    and the SQLite staff log is wiped on every restart/sleep/redeploy.
    Ready for it: ADMIN_PASSWORD required, ONNX at 1 thread, frontend wakes the server on load
-   (banner after 3 s, 150 s timeout), 10 req/min per IP on /api/ask and /api/feedback (`ratelimit.py`).
+   (banner after 3 s, 150 s timeout), 10 req/min per IP on /api/ask and /api/feedback (`ratelimit.py`, IP = last X-Forwarded-For
+   entry, `AIDDESK_TRUSTED_PROXY_HOPS`), daily LLM cap 800 then extractive (`usage.py`).
+   After deploying, check Render's real X-Forwarded-For hop count.
 2. Streaming answers (SSE) to hide the ~3 s LLM wait.
 3. Collect real (redacted) student questions from the staff log and build a fresh, unseen eval set
    from them before any more tuning.

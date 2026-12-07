@@ -4,8 +4,10 @@ In memory, one sliding 60 s window per (IP, bucket). That is enough for a single
 instance with one worker; it resets on restart and isn't shared between workers.
 
 Behind Render's proxy every request comes from the proxy, so the visitor's IP is read from
-X-Forwarded-For (first entry). A client can put a fake value there to dodge the limit; this
-is a cost guard for a demo, not a security control.
+X-Forwarded-For. Each proxy appends the address it received the request from, so with N
+trusted proxy hops the visitor is the N-th entry from the RIGHT; anything further left was
+sent by the client and can be faked. Too few entries (a request that skipped the proxy)
+falls back to the socket address. hops=0 ignores the header.
 """
 from __future__ import annotations
 
@@ -20,12 +22,14 @@ WINDOW_S = 60.0
 MESSAGE = "You're sending messages too quickly. Please wait a minute and try again."
 
 
-def client_ip(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for", "")
-    first = forwarded.split(",")[0].strip()
-    if first:
-        return first
-    return request.client.host if request.client else "unknown"
+def client_ip(request: Request, trusted_hops: int = 1) -> str:
+    peer = request.client.host if request.client else "unknown"
+    if trusted_hops <= 0:
+        return peer
+    entries = [e.strip() for e in request.headers.get("x-forwarded-for", "").split(",") if e.strip()]
+    if len(entries) < trusted_hops:
+        return peer
+    return entries[-trusted_hops]
 
 
 class RateLimiter:

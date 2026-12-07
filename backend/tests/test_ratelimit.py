@@ -33,6 +33,14 @@ def _request(headers=None, host="10.0.0.1"):
     return Request({"type": "http", "headers": raw, "client": (host, 1234)})
 
 
-def test_client_ip_prefers_first_forwarded_for_entry():
-    assert client_ip(_request({"X-Forwarded-For": "203.0.113.7, 10.0.0.1"})) == "203.0.113.7"
-    assert client_ip(_request()) == "10.0.0.1"
+def test_client_ip_uses_the_entry_added_by_the_trusted_proxy():
+    spoofed = _request({"X-Forwarded-For": "6.6.6.6, 203.0.113.7"})
+    assert client_ip(spoofed) == "203.0.113.7"  # 1 hop: last entry, the client's guess is ignored
+    two_proxies = _request({"X-Forwarded-For": "6.6.6.6, 203.0.113.7, 172.16.0.5"})
+    assert client_ip(two_proxies, trusted_hops=2) == "203.0.113.7"
+
+
+def test_client_ip_falls_back_to_the_socket_address():
+    assert client_ip(_request()) == "10.0.0.1"  # no proxy header (local dev)
+    assert client_ip(_request({"X-Forwarded-For": "203.0.113.7"}), trusted_hops=2) == "10.0.0.1"  # too few hops
+    assert client_ip(_request({"X-Forwarded-For": "203.0.113.7"}), trusted_hops=0) == "10.0.0.1"  # header ignored

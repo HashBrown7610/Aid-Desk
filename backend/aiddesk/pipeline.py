@@ -20,8 +20,10 @@ from .llm import get_chat_model, is_rate_limit, retry_after
 from .offices import FINANCIAL_AID, Office, route
 from .safety import is_account_specific, redact
 from .store import FaissStore, Hit
+from .usage import DailyCap
 
 Status = Literal["answered", "handoff", "referred"]
+CAPPED_MODE = "extractive (daily cap)"
 
 
 class Retriever(Protocol):  # anything with this shape can replace FaissStore (e.g. DocuMind)
@@ -145,6 +147,7 @@ def _tokens(text: str) -> set[str]:
 class AidDesk:
     def __init__(self, retriever: Retriever, llm: BaseChatModel | None, mode: str, settings: Settings):
         self.retriever, self.llm, self.mode, self.s = retriever, llm, mode, settings
+        self.llm_cap = DailyCap(settings.llm_daily_cap)  # protects the Groq free-tier quota
         self.prompt = ChatPromptTemplate.from_messages([("system", SYSTEM_PROMPT), ("human", USER_PROMPT)])
 
     @classmethod
@@ -154,6 +157,13 @@ class AidDesk:
         s.embedder = store.meta["embedder"]  # threshold must match how the index was built
         llm, mode = get_chat_model(s)
         return cls(store, llm, mode, s)
+
+    @property
+    def current_mode(self) -> str:
+        """What answers use right now: the LLM, or extractive once today's LLM cap is used up."""
+        if self.llm is not None and self.llm_cap.status()["reached"]:
+            return CAPPED_MODE
+        return self.mode
 
     # ------------------------------------------------------------------------------
     def ask(self, raw_question: str) -> Result:
@@ -165,7 +175,7 @@ class AidDesk:
             text = (f"That one is handled by **{office.name}**, not Financial Aid. "
                     f"They take care of {office.handles}.")
             return Result("referred", text, question, referrals=r.referrals, handoff_reason="referral",
-                          pii_redacted=had_pii, mode=self.mode)
+                          pii_redacted=had_pii, mode=self.current_mode)
 
         # Two-in-one ("I-20 signature and also when do refunds come out?"): answer only the aid
         # part here; the other office's part is covered by its referral card (r.referrals).
@@ -173,23 +183,26 @@ class AidDesk:
         hits = self.retriever.search(aid_q, self.s.top_k)
         top = hits[0].score if hits else 0.0
         if not self._retrieval_confident(aid_q, hits):
-            return self._handoff("low_retrieval", question, top, had_pii, r.referrals)
+            return self._handoff("low_retrieval", question, top, had_pii, r.referrals, self.current_mode)
 
-        if self.llm is not None:
+        # Only questions that passed gate 1 reach the LLM, so only they count towards the cap.
+        use_llm = self.llm is not None and self.llm_cap.take()
+        mode = self.mode if use_llm or self.llm is None else CAPPED_MODE
+        if use_llm:
             try:
                 text, confident, cites = self._generate(aid_q, hits, own_record=is_account_specific(question))
             except Exception as e:  # rate limit (429), timeout, outage: hand off, never crash
-                res = self._handoff("llm_unavailable", question, top, had_pii, r.referrals)
+                res = self._handoff("llm_unavailable", question, top, had_pii, r.referrals, mode)
                 res.error, res.rate_limited = f"{type(e).__name__}: {e}"[:300], is_rate_limit(e)
                 res.retry_after = retry_after(e)
                 return res
         else:
             text, confident, cites = self._extractive(aid_q, hits)
         if not confident or not cites:
-            return self._handoff("model_unsure", question, top, had_pii, r.referrals)
+            return self._handoff("model_unsure", question, top, had_pii, r.referrals, mode)
 
         res = Result("answered", text, question, citations=cites, referrals=r.referrals,
-                     top_score=top, pii_redacted=had_pii, mode=self.mode)
+                     top_score=top, pii_redacted=had_pii, mode=mode)
         if is_account_specific(question):
             res.handoff_office, res.handoff_reason = FINANCIAL_AID, "account_specific"
         return res
@@ -211,10 +224,11 @@ class AidDesk:
             return True
         return self.coverage(question, hits) >= self.s.min_coverage
 
-    def _handoff(self, reason: str, question: str, top: float, had_pii: bool, referrals: list[Office]) -> Result:
+    def _handoff(self, reason: str, question: str, top: float, had_pii: bool, referrals: list[Office],
+                 mode: str) -> Result:
         return Result("handoff", HANDOFF_COPY[reason], question, referrals=referrals,
                       handoff_office=FINANCIAL_AID, handoff_reason=reason, top_score=top,
-                      pii_redacted=had_pii, mode=self.mode)
+                      pii_redacted=had_pii, mode=mode)
 
     @staticmethod
     def _renumber(text: str, used: list[int], hits: list[Hit]) -> tuple[str, list[Citation]]:
