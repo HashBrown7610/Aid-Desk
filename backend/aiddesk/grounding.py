@@ -1,11 +1,13 @@
 """Post-generation grounding check: no extra LLM calls, only the already-loaded embedder.
 
-Each sentence of an LLM answer is compared with the passages it cites:
-- supported by a cited passage          -> kept as is
-- supported only by another retrieved passage -> citation re-pointed to that passage
-- supported by no retrieved passage     -> sentence dropped
-If more than a third of the checked sentences are dropped (or none are left), the caller
-falls back to the extractive answer.
+Each sentence of an LLM answer that makes a claim is compared with the passages it cites:
+- no citation from the model              -> dropped (the prompt requires one on every
+                                             sentence; a citation is never added for it)
+- supported by a cited page               -> kept as is
+- supported only by another retrieved page -> the model's citation is re-pointed there
+- supported by no retrieved page          -> dropped
+The supported sentences that remain are shown. Only if none remain does the caller fall back
+to the extractive answer (and hand off if that fails its checks too).
 
 "Supported" = the sentence is close to some window of the passage (1-3 consecutive lines or
 sentences, so table rows like "Full-time hours per quarter: 8+" count), shares enough key
@@ -30,7 +32,6 @@ from pathlib import Path
 import numpy as np
 
 WINDOWS_FILE = "windows.npz"
-MAX_DROPPED_SHARE = 1 / 3
 MIN_KEY_TERMS = 3  # shorter sentences ("Yes.", "Here's what the pages say:") carry no claim; not checked
 
 _MARKER = re.compile(r"\[(\d+)\]")
@@ -118,8 +119,9 @@ class Grounded:
     text: str                       # answer with unsupported sentences removed, markers = hit numbers
     path: str                       # ok | re-cited | trimmed | fallback
     checked: int = 0
-    dropped: list[str] = field(default_factory=list)
+    dropped: list[str] = field(default_factory=list)   # all dropped sentences (incl. uncited)
     recited: list[str] = field(default_factory=list)
+    uncited: list[str] = field(default_factory=list)   # dropped because the model gave no citation
 
 
 class Grounder:
@@ -159,10 +161,15 @@ class Grounder:
 
         vecs = self.windows.embed([p for _, _, p in todo])
         verdict: dict[tuple[int, int], str | None] = {}  # None = drop, str = new sentence
-        dropped, recited = [], []
+        dropped, recited, uncited = [], [], []
         for (li, si, plain), v in zip(todo, vecs):
             sent = parsed[li][1][si]
             cited = [int(n) for n in _MARKER.findall(sent) if 1 <= int(n) <= len(hits)]
+            if not cited:  # never attach a citation the model didn't write
+                verdict[(li, si)] = None
+                dropped.append(plain)
+                uncited.append(plain)
+                continue
             scores = {i: self.support(plain, v, hits[i - 1].doc.page_content) for i in range(1, len(hits) + 1)}
             # Judged per page: up to 2 chunks of a page are retrieved, and both show as the same
             # source, so citing the "other" chunk of the right page is not an error.
@@ -173,7 +180,7 @@ class Grounder:
             ok = [i for i in dict.fromkeys(cited) if page_score[page[i]] >= self.min_support]
             if ok and len(ok) == len(set(cited)):
                 continue  # every cited page supports it: untouched
-            if not ok:
+            if not ok:  # re-point the model's citation to the best-supporting page, if any
                 best = max(scores, key=scores.get)
                 if scores[best] < self.min_support:
                     verdict[(li, si)] = None
@@ -195,7 +202,7 @@ class Grounder:
         text = re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
 
         checked = len(todo)
-        if not text or len(dropped) > checked * MAX_DROPPED_SHARE or len(dropped) == checked:
+        if len(dropped) == checked or not text:  # no supported sentence left
             path = "fallback"
         elif dropped:
             path = "trimmed"
@@ -203,7 +210,7 @@ class Grounder:
             path = "re-cited"
         else:
             path = "ok"
-        return Grounded(text, path, checked, dropped, recited)
+        return Grounded(text, path, checked, dropped, recited, uncited)
 
 
 def _with_markers(sentence: str, hit_numbers: list[int]) -> str:

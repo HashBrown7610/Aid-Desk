@@ -44,11 +44,13 @@ def test_wrong_citation_is_re_pointed_to_the_supporting_page(store, settings):
     assert r.text.endswith("[1].")
 
 
-def test_uncited_sentence_gets_the_supporting_page(store, settings):
+def test_uncited_sentence_is_dropped_never_given_a_citation(store, settings):
     d = hit_no(store, DATES)
+    # the first sentence is supported by the Dates page, but the model didn't cite it
     r = AidDesk(store, llm_says(f"For 2027-28, {OPENS}. {EARLY} [{d}]."), "fake", settings).ask(Q)
-    assert r.mode == "fake (grounding: re-cited)"
-    assert r.text.count("[1]") == 2
+    assert r.mode == "fake (grounding: trimmed)"
+    assert r.text == f"{EARLY} [1]."
+    assert r.grounding["uncited"] == [f"For 2027-28, {OPENS}."]
 
 
 def test_one_unsupported_sentence_of_four_is_dropped(store, settings):
@@ -61,14 +63,33 @@ def test_one_unsupported_sentence_of_four_is_dropped(store, settings):
     assert r.grounding["dropped"] == [INVENTED + "."]
 
 
-def test_mostly_unsupported_answer_falls_back_to_extractive(store, settings):
+FINED = "Late filers are fined fifty dollars by the bursar"
+
+
+def test_one_supported_sentence_left_is_shown_instead_of_falling_back(store, settings):
     d = hit_no(store, DATES)
-    answer = f"{INVENTED} [{d}]. Late filers are fined fifty dollars by the bursar [{d}]. {EARLY} [{d}]."
+    answer = f"{INVENTED} [{d}]. {FINED} [{d}]. {EARLY} [{d}]."
     r = AidDesk(store, llm_says(answer), "fake", settings).ask(Q)
+    assert r.status == "answered" and r.mode == "fake (grounding: trimmed)"
+    assert r.text == f"{EARLY} [1]."
+
+
+def test_falls_back_to_extractive_only_when_no_sentence_is_supported(store, settings):
+    d = hit_no(store, DATES)
+    r = AidDesk(store, llm_says(f"{INVENTED} [{d}]. {FINED} [{d}]."), "fake", settings).ask(Q)
     assert r.mode == GROUNDING_FALLBACK_MODE == "extractive (grounding fallback)"
     assert r.status == "answered" and r.citations  # the extractive answer is still cited
     assert "Dean" not in r.text and r.text.startswith("Here's what the official pages say")
     assert r.grounding["path"] == "fallback"
+
+
+def test_hands_off_when_the_extractive_fallback_also_fails(store, settings):
+    d = hit_no(store, DATES)
+    desk = AidDesk(store, llm_says(f"{INVENTED} [{d}]."), "fake", settings)
+    desk._extractive = lambda q, hits: ("", False, [])  # no quotable sentence
+    r = desk.ask(Q)
+    assert r.status == "handoff" and r.handoff_reason == "model_unsure"
+    assert r.mode == GROUNDING_FALLBACK_MODE and r.grounding["path"] == "fallback"
 
 
 def test_a_changed_number_is_not_supported(store, settings):

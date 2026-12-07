@@ -42,8 +42,12 @@ Done (Dec 2026, local git only, no remote yet):
 - Eval: results saved to `scripts/results/` (gitignored), paced for Groq's free tier, token use
   recorded. Two holdout sets exist, but both have now been seen: don't tune on them.
 - README has Results and KNOWN_ISSUES; screenshots retaken on the real index.
+- Grounding check after generation (`grounding.py`): drops uncited/unsupported sentences,
+  re-points wrong citations, extractive only if nothing is left. README "Grounding check".
+  Answer quality is frozen: no more tuning until a fresh eval set of real questions exists.
 
 Next, in order:
+0. Push to GitHub (no remote yet; ask before creating or pushing).
 1. Deploy: backend to Render's free tier (Docker web service, root `backend/`; `GROQ_API_KEY`,
    `ADMIN_PASSWORD`, `ALLOWED_ORIGINS` as env vars; `data/index/` is committed), frontend to Vercel
    (`VITE_API_URL`). HF Docker Spaces now need a paid plan. Free Render: 512 MB RAM (we peak

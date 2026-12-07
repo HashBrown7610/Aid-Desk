@@ -53,7 +53,7 @@ flowchart LR
     G1 -- fail --> H[Staff handoff]
     G1 -- pass --> LLM[Grounded LLM, JSON + citations]
     LLM --> GC{Grounding check: each sentence vs its passage}
-    GC -- mostly unsupported --> EXT[Extractive quote]
+    GC -- no sentence supported --> EXT[Extractive quote]
     GC -- kept / re-cited / trimmed --> G2{Gate 2: confident + cited}
     EXT --> G2
     G2 -- fail --> H
@@ -81,7 +81,7 @@ aiddesk-web/
 │   │   ├── escalations.py        SQLite interaction log
 │   │   └── config.py             settings from env / .env
 │   ├── scripts/eval.py           labelled questions for tuning thresholds
-│   ├── tests/                    98 pytest tests (offline)
+│   ├── tests/                    100 pytest tests (offline)
 │   ├── sources.yaml              the public pages to index
 │   └── Dockerfile
 └── frontend/                     React app
@@ -134,7 +134,7 @@ npm run dev                        # http://localhost:5173  (Vite proxies /api t
 Checks:
 
 ```bash
-cd backend && pytest -q                         # 98 tests, offline
+cd backend && pytest -q                         # 100 tests, offline
 cd backend && python -m scripts.eval --show-scores   # tune the confidence gate on the real index
 cd frontend && npm run lint && npm run build
 ```
@@ -238,6 +238,71 @@ Interactive docs: http://localhost:8000/docs
 - **Not affiliated with DePaul.** The disclaimer is on every screen, and the theme is a neutral teal rather than DePaul colours.
 - **Office contacts.** These were checked against public pages in December 2026. Re-check them before a demo.
 
+## Grounding check
+
+After the LLM answers, `aiddesk/grounding.py` checks every sentence against the retrieved
+passages before the answer is shown. It makes no extra LLM calls: it reuses the embedding
+model already loaded for retrieval.
+
+**How a sentence is judged.** A passage supports a sentence when one of its 1–3-line windows is
+close in embedding similarity (bge-small, ≥ 0.80), the sentence shares at least 40% of its key
+terms with the passage, and every number in the sentence appears in the passage. Windows of up
+to 3 lines let table rows such as "Full-time hours per quarter: • 8+ • 6+ for Music" count.
+
+**What happens to it.**
+
+| Sentence | Result |
+|---|---|
+| Cited, and its cited page supports it | Kept as written |
+| Cited, but only a different retrieved page supports it | The model's citation is re-pointed to that page |
+| Cited, but no retrieved page supports it | Dropped |
+| No citation from the model | Dropped. The prompt requires a citation on every sentence, and the check never adds one the model didn't write |
+| Too short to make a claim ("Yes.", "Here's what the pages say:") | Left alone |
+
+The supported sentences that remain are shown. Only if none remain does the question get the
+extractive answer instead, and if that fails its own checks it is handed to staff. The staff
+log's mode records the path: `Groq · openai/gpt-oss-120b (grounding: ok | re-cited | trimmed)`
+or `extractive (grounding fallback)`. Eval results save the outcome and the model's raw reply.
+
+**What it catches** (main eval set, gpt-oss-120b, December 2026):
+
+- *Wrong page cited.* "Financial aid will not be disbursed until you complete the verification
+  process…" was cited to Apply for Aid; only the Verification Guide says it (similarity 0.71
+  vs 0.92). The citation now points to the Guide.
+- *Unsupported sentence.* "DePaul packages financial aid throughout the academic year,
+  disbursing the funds to your student account as they are packaged." The page says only that
+  aid is packaged throughout the year (0.77–0.79). Dropped; the answer keeps "You should check
+  your student account each term for any updates and any refunds that may be issued [1]."
+- *Uncited claim.* "Half-time enrollment means you must be enrolled in at least half of the
+  full-time credit load for your program." The pages give hour ranges, not this rule, and the
+  model cited nothing. Dropped.
+
+**Known limit: one reworded clause in an otherwise faithful sentence.** Similarity is measured
+for the whole sentence, so a sentence that repeats most of its source and changes one clause
+still scores high and is kept:
+
+- "…complete it as soon as possible *to maximize aid eligibility*" (0.88). The page: filing
+  early increases your *chances of receiving the maximum amount* of aid.
+- "the Office of Financial Aid *requires you to update* any incorrect or changed information on
+  your FAFSA *each year*" (0.86). The page: if information is wrong or changes, *inform the
+  Office*.
+- The half-time definition above scores 0.88 against the Complying page. It is dropped only
+  because it was uncited; with a citation it would be kept.
+
+**Other costs.**
+
+- Dropping uncited sentences also drops correct ones the model forgot to cite. In the last run
+  the verification answer lost its correct first sentence ("…the Office of Financial Aid will
+  request supporting documents…").
+- A trimmed answer can read oddly: the half-time answer became "You must meet *this level* to
+  qualify for most financial-aid programs…" after its first sentence was dropped.
+- About 40–60 ms per answer locally (max ~170 ms), roughly 0.4–1.7 s at Render's 0.1 CPU.
+  Window embeddings are precomputed in `data/index/windows.npz` (2.4 MB; rebuilt by ingest or
+  `python -m aiddesk.grounding`).
+- The 0.80 threshold was chosen on the December 2026 eval sentences (it keeps every correct one,
+  lowest 0.83; 0.84 and up start dropping correct ones), so it is not validated on unseen
+  questions.
+
 ## KNOWN_ISSUES
 
 Found by checking every LLM answer in the eval against the passages it cites (gpt-oss-120b,
@@ -248,14 +313,15 @@ appear in the next run. They are noted rather than patched with more prompt rule
 - **Payout question embellishes "packaging".** The page says DePaul "packages financial aid
   throughout the academic year". Runs have added "in installments … rather than a single lump
   sum", "you can see the disbursements…" and "disbursing the funds … as they are packaged",
-  none of which the page says. The grounding check now drops these sentences (see below).
+  none of which the page says. The grounding check now drops these (see Grounding check).
 - **"Will" softened to "can".** For verification, the guide says Student Accounts *will* place
   a registration hold if you have a balance due; the answer says a hold "can be placed". The
   condition is kept, but the certainty is weakened.
 - **Made-up definition of half-time.** The half-time answer adds a definition the pages don't
   give (they give hour ranges). It changes between runs: "enough credit hours to meet the
   university's minimum half-time requirement" (circular), then "at least half of the full-time
-  credit load". Neither is caught by the grounding check; see below.
+  credit load". The grounding check drops it when the model leaves it uncited (as it has so
+  far), but would not catch it if it were cited (see Grounding check).
 - **Intent and requirements reworded.** "Complete it as soon as possible *to maximize aid
   eligibility*" (the page: early filing improves your *chances of receiving the maximum
   amount*); "the Office *requires you to update* … your FAFSA *each year*" (the page: if
@@ -292,29 +358,6 @@ Remaining failure types in the holdout sets (see Results):
 - **"My" questions add a staff card.** "What happens if my FAFSA is selected for verification?"
   is answered with sources *and* the staff handoff card, because "my … selected" looks
   account-specific.
-
-**Grounding check** (`aiddesk/grounding.py`, no extra LLM calls). After generation, each
-sentence of an LLM answer is compared with the passages: its closest 1–3-line window by
-embedding similarity (bge-small, threshold 0.80), plus key-term overlap ≥ 0.40 and every number
-present. A sentence whose cited page doesn't support it is re-pointed to a page that does; one
-no page supports is dropped; if more than a third of an answer is dropped, the question gets
-the extractive answer instead. The staff log's mode shows the path, e.g. `Groq · … (grounding:
-re-cited)` or `extractive (grounding fallback)`. Tuned on the Dec 2026 eval sentences: 0.80
-keeps every correct sentence (lowest 0.83) and catches the payout sentences (0.77–0.79) and
-the wrong-page citations; 0.84 and up start dropping correct ones. Cost: ~60 ms per answer
-locally (max ~170 ms; window embeddings are precomputed in `data/index/windows.npz`, 2.4 MB).
-Limits:
-
-- **Small drifts inside a sentence that otherwise repeats the passage are not caught**: the
-  half-time definition (0.85–0.88), "maximize aid eligibility" (0.88), "update each year" (0.86).
-  Embedding similarity can't see one invented clause in an otherwise copied sentence.
-- **An uncited made-up sentence can get a citation.** Sentences with no marker are given the
-  best-supporting page; the half-time definition scores 0.88 against the Complying page, so it
-  now shows as cited. Re-pointing on its own would not do this.
-- **The extractive fallback can be off-target.** For "How is financial aid paid out?" it quotes
-  the "need = Cost of Attendance − SAI" passage: accurate and cited, but not an answer. A
-  two-sentence answer falls back as soon as one sentence is dropped.
-- The threshold was tuned on today's flagged sentences, so it is not validated on unseen ones.
 
 Fixed: an `[n]` marker the model wrote in the text but left out of its `used` list was silently
 deleted, leaving that sentence uncited. Every marker in the text now counts as used. The eval

@@ -119,8 +119,8 @@ def main(argv: list[str] | None = None) -> None:
         rows.append(result_row(c, got, hit, r, hits, cov))
         if r.grounding and r.grounding["path"] != "ok":
             g = r.grounding
-            print(f"      grounding: {g['path']} (dropped {len(g['dropped'])}, re-cited {len(g['recited'])} "
-                  f"of {g['checked']})")
+            print(f"      grounding: {g['path']} (dropped {len(g['dropped'])}, of which uncited "
+                  f"{len(g.get('uncited', []))}; re-cited {len(g['recited'])}; of {g['checked']})")
         if r.error:
             print(f"      LLM error: {r.error[:160]}")
         if pause and used_llm(r) and n < len(cases) - 1:

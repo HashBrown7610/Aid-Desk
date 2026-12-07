@@ -223,9 +223,11 @@ class AidDesk:
             if g.grounding is not None:
                 grounding = {"path": g.grounding.path, "checked": g.grounding.checked,
                              "dropped": g.grounding.dropped, "recited": g.grounding.recited,
+                             "uncited": g.grounding.uncited,
                              "ms": round(g.grounding_ms, 1)}
             if g.grounding is not None and g.grounding.path == "fallback":
-                # too much of the LLM answer was unsupported: quote the passages instead
+                # no supported sentence left: quote the passages instead (gate 2 hands off if
+                # the extractive answer fails its own checks)
                 text, confident, cites = self._extractive(aid_q, hits)
                 mode = GROUNDING_FALLBACK_MODE
             else:
