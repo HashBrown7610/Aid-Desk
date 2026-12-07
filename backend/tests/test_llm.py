@@ -16,9 +16,9 @@ def _settings(model="openai/gpt-oss-20b", **kw):
     return Settings(llm_provider="groq", groq_model=model, **kw)
 
 
-def test_default_groq_model_is_gpt_oss_20b(monkeypatch):
+def test_default_groq_model_is_gpt_oss_120b(monkeypatch):
     monkeypatch.delenv("AIDDESK_GROQ_MODEL", raising=False)
-    assert Settings().groq_model == "openai/gpt-oss-20b"
+    assert Settings().groq_model == "openai/gpt-oss-120b"
 
 
 def test_reasoning_is_low_and_hidden_for_gpt_oss_only():

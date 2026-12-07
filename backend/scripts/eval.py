@@ -21,6 +21,7 @@ from datetime import datetime
 from pathlib import Path
 
 import yaml
+from langchain_core.callbacks import UsageMetadataCallbackHandler
 
 from aiddesk.config import ROOT, get_settings
 from aiddesk.llm import check_model
@@ -28,7 +29,7 @@ from aiddesk.pipeline import AidDesk
 
 RESULTS_DIR = ROOT / "scripts" / "results"
 
-# Groq free tier for openai/gpt-oss-20b (rate-limit headers, Dec 2026): 8,000 tokens/min and
+# Groq free tier for openai/gpt-oss-120b and -20b (rate-limit headers, Dec 2026; same for both): 8,000 tokens/min and
 # 1,000 requests/day. One question is ~1,400 tokens (1,300 prompt + ~70 out at low reasoning);
 # budget ~2,400 so the 1,024-token reply cap fits too: 8,000 / 2,400 = ~3.3 calls/min, so wait
 # ~18 s after each call. 429s are still retried (ask_paced) if the estimate is off.
@@ -83,6 +84,9 @@ def main(argv: list[str] | None = None) -> None:
     if desk.llm is not None and (err := check_model(s)):
         raise SystemExit(f"Not running the eval: {err}")
     pause = args.pause if args.pause is not None else (LLM_PAUSE_S if desk.llm is not None else 0.0)
+    usage = UsageMetadataCallbackHandler()  # token use, for comparing models
+    if desk.llm is not None:
+        desk.llm = desk.llm.with_config(callbacks=[usage])
     qfile = Path(args.file)
     cases = yaml.safe_load(qfile.read_text(encoding="utf-8"))["questions"]
     ok = 0
@@ -111,6 +115,10 @@ def main(argv: list[str] | None = None) -> None:
         if pause and used_llm(r) and n < len(cases) - 1:
             time.sleep(pause)
     print(f"\n{ok}/{len(cases)} correct")
+    tokens = {m: {k: u[k] for k in ("input_tokens", "output_tokens", "total_tokens")}
+              for m, u in usage.usage_metadata.items()}
+    for m, u in tokens.items():
+        print(f"Tokens ({m}): {u['input_tokens']:,} in + {u['output_tokens']:,} out = {u['total_tokens']:,}")
 
     out = results_path(qfile, desk)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -119,7 +127,7 @@ def main(argv: list[str] | None = None) -> None:
         "mode": desk.mode, "index": getattr(desk.retriever, "meta", {}),
         "thresholds": {"min_score": desk.s.min_score, "high_score": desk.s.high_score,
                        "min_coverage": desk.s.min_coverage},
-        "correct": ok, "total": len(cases), "rows": rows,
+        "correct": ok, "total": len(cases), "tokens": tokens, "rows": rows,
     }, indent=1, ensure_ascii=False), encoding="utf-8")
     print(f"Saved {out.relative_to(ROOT)}")
 

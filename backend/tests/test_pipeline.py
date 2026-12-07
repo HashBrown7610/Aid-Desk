@@ -12,7 +12,7 @@ from aiddesk.escalations import Log
 from pathlib import Path
 from aiddesk.ingest import apply_source, chunk_pages, html_to_text
 from aiddesk.offices import route
-from aiddesk.pipeline import AidDesk
+from aiddesk.pipeline import AidDesk, normalize_citations, tidy_citations
 from aiddesk.safety import is_account_specific, redact
 from aiddesk.store import FaissStore, Hit
 
@@ -81,6 +81,42 @@ def test_unfinished_reasoning_is_not_parsed_as_an_answer(store, settings):
     llm = FakeListChatModel(responses=['<think>{"answer": "Maybe March [1]", "confident": true, "used": [1]}'])
     r = AidDesk(store, llm, "fake", settings).ask("When can I submit the FAFSA for 2027-28?")
     assert r.status == "handoff" and r.handoff_reason == "model_unsure"
+
+
+@pytest.mark.parametrize("raw, expected", [
+    ("Code is 001671【1】.", "Code is 001671[1]."),
+    ("Code is 001671 【1†L3-L5】.", "Code is 001671 [1]."),
+    ("Full-time is 12 hours ［1, 3］.", "Full-time is 12 hours [1, 3]."),
+    ("Weekly 〔2〕.", "Weekly [2]."),
+    ("Weekly [2†source].", "Weekly [2]."),
+    ("Unchanged [1].", "Unchanged [1]."),
+])
+def test_normalize_citations_handles_other_bracket_styles(raw, expected):
+    assert normalize_citations(raw) == expected
+
+
+def test_tidy_citations_dedupes_and_reattaches_trailing_marker():
+    assert tidy_citations("It may be cancelled. [1][1][2]") == "It may be cancelled. [1][2]"
+    assert tidy_citations("A [2] [2] B [1]") == "A [2] B [1]"
+    assert tidy_citations("Refunds are processed weekly.\n\n[1]") == "Refunds are processed weekly. [1]"
+
+
+def test_llm_answer_with_odd_citations_renders_as_plain_markers(store, settings):
+    llm = FakeListChatModel(responses=[
+        '{"answer": "It opens October 1, 2026【1】. File early 【1】【1】.", "confident": true, "used": [1]}'])
+    r = AidDesk(store, llm, "fake", settings).ask("When can I submit the FAFSA for 2027-28?")
+    assert r.status == "answered" and r.citations
+    assert "【" not in r.text and "】" not in r.text
+    assert r.text == "It opens October 1, 2026[1]. File early [1]."
+
+
+def test_system_prompt_has_grounding_rules():
+    from aiddesk.pipeline import SYSTEM_PROMPT
+    p = SYSTEM_PROMPT.lower()
+    assert "never define or explain a term from general knowledge" in p
+    assert "keep every condition and qualifier" in p and 'do not write "may"' in p
+    assert "right after the sentence" in p and "never group citations at the end" in p
+    assert "specific aid or academic year" in p
 
 
 def raising_llm(exc):

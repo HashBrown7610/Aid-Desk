@@ -48,7 +48,7 @@ class Settings:
     llm_provider: str = field(default_factory=lambda: _env("AIDDESK_LLM", "auto"))
     # Groq retires models; /api/health reports it if this one is gone. List what your key can
     # use with: python -c "import groq; print([m.id for m in groq.Groq().models.list().data])"
-    groq_model: str = field(default_factory=lambda: _env("AIDDESK_GROQ_MODEL", "openai/gpt-oss-20b"))
+    groq_model: str = field(default_factory=lambda: _env("AIDDESK_GROQ_MODEL", "openai/gpt-oss-120b"))
     # Reasoning models (gpt-oss) think before answering; "low" keeps a Tier 1 answer fast and
     # cheap on tokens. Only sent to models that accept it.
     groq_reasoning_effort: str = field(default_factory=lambda: _env("AIDDESK_GROQ_REASONING_EFFORT", "low"))

@@ -69,7 +69,16 @@ about financial aid at DePaul University using ONLY the numbered context passage
 Rules:
 - Use only facts stated in the context. Never use outside knowledge, never invent dates, amounts, \
 forms, or policies.
-- Cite every factual sentence with the passage number in square brackets, e.g. [2].
+- Never define or explain a term from general knowledge (e.g. what "half-time" or "verification" \
+means in general). Only state what the passages say about it; if they give numbers, give those numbers.
+- Keep every condition and qualifier the passage attaches to a fact: who it applies to, and when or \
+"only if" it happens (e.g. "if you have a balance due", "no disbursement below half-time"). Never \
+soften a definite statement: if the passage says something will not happen, do not write "may".
+- Put the citation right after the sentence or bullet it supports, e.g. "Refunds are processed \
+weekly [2]." Every factual sentence gets its own citation; never group citations at the end.
+- If a passage is about a specific aid or academic year (e.g. 2026-27), say that year in your answer. \
+If the student asks about a different year than the passage covers, say which year the passage is \
+about and set "confident" to false.
 - If the context does not contain the answer, or only partly answers it, set "confident" to false.
 - Keep answers short: 2-5 sentences or a short bulleted list. Plain, friendly language.
 - Never ask for or repeat personal information (SSN, student ID, account details).
@@ -189,7 +198,7 @@ class AidDesk:
             return "".join(f"[{n}]" for n in mapped)
 
         text = re.sub(r"\[\d+(?:\s*,\s*\d+)*\]", sub, text)
-        return text, cites
+        return tidy_citations(text), cites
 
     def _generate(self, question: str, hits: list[Hit]) -> tuple[str, bool, list[Citation]]:
         context = "\n\n".join(
@@ -205,7 +214,7 @@ class AidDesk:
         data = _parse_json(raw)
         if not data:
             return "", False, []
-        answer = str(data.get("answer", "")).strip()
+        answer = normalize_citations(str(data.get("answer", "")).strip())
         used = [int(x) for x in data.get("used", []) if str(x).isdigit()]
         used = used or [int(x) for x in re.findall(r"\[(\d+)\]", answer)]
         confident = bool(data.get("confident")) and bool(answer)
@@ -252,6 +261,27 @@ class AidDesk:
         text = "Here's what the official pages say:\n\n" + "\n".join(lines)
         text, cites = self._renumber(text, [c[2] for c in picked], hits)
         return text, True, cites
+
+
+# Models write citations in other bracket styles: 【1】, ［1］, 〔1〕, and gpt-oss's 【1†L3-L5】.
+_ODD_CITE = re.compile(r"[【［〔〖]\s*(\d+(?:\s*[,，、]\s*\d+)*)[^】］〕〗\n]{0,40}[】］〕〗]")
+_DAGGER_CITE = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)†[^\]\n]{0,40}\]")
+_CITE_RUN = re.compile(r"\[\d+\](?:[ \t]*\[\d+\])+")
+
+
+def normalize_citations(text: str) -> str:
+    """Rewrite any bracket style the model used as plain [n] / [n, m] markers."""
+    fix = lambda m: "[" + ", ".join(re.findall(r"\d+", m.group(1))) + "]"  # noqa: E731
+    return _DAGGER_CITE.sub(fix, _ODD_CITE.sub(fix, text))
+
+
+def tidy_citations(text: str) -> str:
+    """[1][1][2] -> [1][2]; and a citation left alone on the last line joins the sentence above."""
+    def dedupe(m: re.Match) -> str:
+        seen = dict.fromkeys(re.findall(r"\[\d+\]", m.group(0)))
+        return "".join(seen)
+    text = _CITE_RUN.sub(dedupe, text)
+    return re.sub(r"\s*\n\s*((?:\[\d+\])+)\s*$", r" \1", text)
 
 
 _THINK = re.compile(r"<think>.*?(</think>|$)", re.S | re.I)  # an unclosed block drops the rest

@@ -134,11 +134,13 @@ cd backend && python -m scripts.eval --show-scores   # tune the confidence gate 
 cd frontend && npm run lint && npm run build
 ```
 
-**LLM model.** With `GROQ_API_KEY` set, AidDesk uses Groq's `openai/gpt-oss-20b` at low reasoning
-effort (reasoning is hidden; only the final JSON answer is parsed). Change it with `AIDDESK_GROQ_MODEL`.
+**LLM model.** With `GROQ_API_KEY` set, AidDesk uses Groq's `openai/gpt-oss-120b` at low reasoning
+effort (reasoning is hidden; only the final JSON answer is parsed). Change it with `AIDDESK_GROQ_MODEL`;
+`openai/gpt-oss-20b` also works and uses about the same tokens, but in our eval it added facts its
+sources didn't state in 2 of 9 answers (120b: none) and rarely cited sentence by sentence.
 Groq retires models: if the configured one is gone, `/api/health` returns `ok: false` with the
-models your key can use, and the chat page shows that warning. On the free tier (8,000 tokens/min for
-gpt-oss-20b) the eval waits 18 s between LLM calls and retries 429s, so an LLM run takes a few
+models your key can use, and the chat page shows that warning. On the free tier (8,000 tokens/min,
+1,000 requests/day for both gpt-oss models) the eval waits 18 s between LLM calls and retries 429s, so an LLM run takes a few
 minutes. If Groq fails in the live app (rate limit, outage), students get a "try again or contact
 Financial Aid staff" handoff, never a raw error.
 
@@ -174,6 +176,28 @@ Interactive docs: http://localhost:8000/docs
 - **No student data.** Input is redacted on the server, and the app never asks for identifiers.
 - **Not affiliated with DePaul.** The disclaimer is on every screen, and the theme is a neutral teal rather than DePaul colours.
 - **Office contacts.** These were checked against public pages in December 2026. Re-check them before a demo.
+
+## KNOWN_ISSUES
+
+Found by checking every LLM answer in the eval against the passages it cites (gpt-oss-120b,
+December 2026). These are small wording drifts, not wrong facts; they are noted rather than
+patched with more prompt rules.
+
+- **Payout question reads "packaging" as "installments".** The page says DePaul "packages
+  financial aid throughout the academic year"; the answer says aid comes "in installments …
+  rather than as a single lump sum", which the page doesn't say.
+- **"Will" softened to "can".** For verification, the guide says Student Accounts *will* place
+  a registration hold if you have a balance due; the answer says a hold "can be placed". The
+  condition is kept, but the certainty is weakened.
+- **Empty definition of half-time.** The half-time answer adds "half-time enrollment means you
+  are taking enough credit hours to meet the university's minimum half-time requirement", a
+  circular definition that isn't from the pages (they give hour ranges instead).
+- **Answers take about 3 seconds.** With gpt-oss-120b, five questions through `/api/ask`
+  averaged 3.1 s (slowest 3.3 s). Almost all of it is the Groq call; retrieval and both
+  confidence gates take about 0.03 s. Planned fix: stream the answer to the browser (SSE) so
+  text appears as it is generated.
+- **Stale aid year on the Apply page.** In December 2026 the Apply for Aid page still headlines
+  the 2026-27 FAFSA, so "next year's FAFSA" is answered with 2026-27 (the answer does name the year).
 
 ## License
 
