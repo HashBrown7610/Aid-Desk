@@ -97,3 +97,26 @@ def test_admin_requires_password_and_feedback_escalates(client):
     assert ok.status_code == 200
     data = client.get("/api/admin/interactions", headers={"X-Admin-Password": "staff"}).json()
     assert data["stats"]["open"] == 0
+
+
+def test_ask_is_rate_limited_per_visitor_ip(client):
+    me = {"X-Forwarded-For": "203.0.113.7, 10.0.0.1"}  # Render's proxy appends its own hop
+    for _ in range(10):
+        assert client.post("/api/ask", json={"question": "When is the FAFSA deadline?"}, headers=me).status_code == 200
+    r = client.post("/api/ask", json={"question": "When is the FAFSA deadline?"}, headers=me)
+    assert r.status_code == 429
+    assert "too quickly" in r.json()["detail"]
+    assert 1 <= int(r.headers["Retry-After"]) <= 60
+    # another visitor behind the same proxy is not affected
+    other = {"X-Forwarded-For": "198.51.100.4, 10.0.0.1"}
+    assert client.post("/api/ask", json={"question": "When is the FAFSA deadline?"}, headers=other).status_code == 200
+
+
+def test_feedback_has_its_own_rate_limit(client):
+    me = {"X-Forwarded-For": "203.0.113.8"}
+    log_id = client.post("/api/ask", json={"question": "When is the FAFSA deadline?"}, headers=me).json()["id"]
+    for _ in range(9):  # asking 10 times doesn't use up the feedback allowance
+        client.post("/api/ask", json={"question": "When is the FAFSA deadline?"}, headers=me)
+    for _ in range(10):
+        assert client.post(f"/api/feedback/{log_id}", json={"helpful": True}, headers=me).status_code == 200
+    assert client.post(f"/api/feedback/{log_id}", json={"helpful": True}, headers=me).status_code == 429

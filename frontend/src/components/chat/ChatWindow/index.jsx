@@ -4,7 +4,7 @@ import MessageBubble, { AssistantShell } from '../MessageBubble';
 import TypingIndicator from '../TypingIndicator';
 import WelcomePanel from '../WelcomePanel';
 
-const ChatWindow = ({ messages, loading, suggestions, onAsk, onFeedback }) => {
+const ChatWindow = ({ messages, loading, suggestions, onAsk, onFeedback, disabled }) => {
   const endRef = useRef(null);
 
   useEffect(() => {
@@ -12,7 +12,7 @@ const ChatWindow = ({ messages, loading, suggestions, onAsk, onFeedback }) => {
   }, [messages, loading]);
 
   if (!messages.length && !loading) {
-    return <WelcomePanel suggestions={suggestions} onPick={onAsk} />;
+    return <WelcomePanel suggestions={suggestions} onPick={onAsk} disabled={disabled} />;
   }
 
   return (

@@ -26,6 +26,8 @@ const STRINGS = {
   feedbackPrompt: 'Was this helpful?',
   feedbackThanks: 'Thanks for the feedback!',
   feedbackEscalated: "Thanks. I've sent this to the staff log so someone can improve the answer.",
+  wakingServer: 'Waking up the demo server (free hosting), this can take up to 2 minutes…',
+  rateLimited: "You're sending messages too quickly. Please wait a minute and try again.",
   apiDown: "AidDesk's server isn't reachable right now. Please try again in a minute.",
   footer: 'Unofficial student project · Public pages only · No student data stored',
 };

@@ -1,7 +1,14 @@
 import { useCallback, useState } from 'react';
 import { chatService, getErrorMessage } from '../services';
+import { STRINGS } from '../constants';
 
 let nextId = 1;
+
+// 429 = per-visitor rate limit: show our own friendly line instead of "server not reachable"
+const errorMessage = (error) =>
+  error?.response?.status === 429
+    ? { title: STRINGS.rateLimited, text: '' }
+    : { text: getErrorMessage(error) };
 
 // Holds the conversation and talks to the API. Screens just call ask() and render messages.
 const useChat = () => {
@@ -22,7 +29,7 @@ const useChat = () => {
         { id: nextId++, role: 'assistant', result },
       ]);
     } catch (error) {
-      setMessages((m) => [...m, { id: nextId++, role: 'error', text: getErrorMessage(error) }]);
+      setMessages((m) => [...m, { id: nextId++, role: 'error', ...errorMessage(error) }]);
     } finally {
       setLoading(false);
     }

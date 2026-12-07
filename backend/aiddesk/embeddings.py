@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import os
 import pickle
 from pathlib import Path
 
@@ -17,11 +18,16 @@ from langchain_core.embeddings import Embeddings
 class FastEmbedEmbeddings(Embeddings):
     name = "fastembed"
 
-    def __init__(self, model_name: str = "BAAI/bge-small-en-v1.5"):
+    def __init__(self, model_name: str = "BAAI/bge-small-en-v1.5", threads: int | None = None):
         from fastembed import TextEmbedding  # imported lazily: heavy
 
+        # AIDDESK_EMBED_THREADS=1 on small hosts (Render free: 0.1 CPU), where ONNX Runtime would
+        # otherwise start one thread per host core it can see. Unset = ONNX Runtime's default.
+        if threads is None and os.environ.get("AIDDESK_EMBED_THREADS", "").strip():
+            threads = int(os.environ["AIDDESK_EMBED_THREADS"])
         self.model_name = model_name
-        self._model = TextEmbedding(model_name=model_name)
+        self.threads = threads
+        self._model = TextEmbedding(model_name=model_name, threads=threads)
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
         return [v.tolist() for v in self._model.passage_embed(texts)]

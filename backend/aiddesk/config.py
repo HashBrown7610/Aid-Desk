@@ -56,6 +56,9 @@ class Settings:
     anthropic_model: str = field(default_factory=lambda: _env("AIDDESK_ANTHROPIC_MODEL", "claude-haiku-4-5"))
 
     admin_password: str = field(default_factory=lambda: _env("ADMIN_PASSWORD"))
+    # Requests per minute per visitor IP on /api/ask and /api/feedback (each counted separately).
+    # Guards the Groq free-tier quota on the public deploy; 0 turns it off.
+    rate_limit_per_min: int = field(default_factory=lambda: int(_env("AIDDESK_RATE_LIMIT_PER_MIN", "10")))
 
     @property
     def index_dir(self) -> Path:

@@ -6,11 +6,12 @@ import { colors } from '../../../theme';
 
 const MAX = 500;
 
-const ChatInput = ({ onSend, disabled }) => {
+// sendDisabled blocks sending but still lets people type (e.g. while the server wakes up)
+const ChatInput = ({ onSend, disabled, sendDisabled }) => {
   const [value, setValue] = useState('');
 
   const submit = () => {
-    if (!value.trim() || disabled) return;
+    if (!value.trim() || disabled || sendDisabled) return;
     onSend(value);
     setValue('');
   };
@@ -31,7 +32,7 @@ const ChatInput = ({ onSend, disabled }) => {
           }}
           sx={{ py: 0.75 }}
         />
-        <IconButton color="primary" aria-label="Send" onClick={submit} disabled={disabled || !value.trim()}
+        <IconButton color="primary" aria-label="Send" onClick={submit} disabled={disabled || sendDisabled || !value.trim()}
           sx={{ bgcolor: colors.primary, color: '#fff', '&:hover': { bgcolor: colors.primaryDark },
             '&.Mui-disabled': { bgcolor: colors.border, color: '#fff' } }}>
           <SendRoundedIcon fontSize="small" />

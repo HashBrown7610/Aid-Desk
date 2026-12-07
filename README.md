@@ -77,7 +77,7 @@ aiddesk-web/
 │   │   ├── escalations.py        SQLite interaction log
 │   │   └── config.py             settings from env / .env
 │   ├── scripts/eval.py           labelled questions for tuning thresholds
-│   ├── tests/                    72 pytest tests (offline)
+│   ├── tests/                    79 pytest tests (offline)
 │   ├── sources.yaml              the public pages to index
 │   └── Dockerfile
 └── frontend/                     React app
@@ -130,7 +130,7 @@ npm run dev                        # http://localhost:5173  (Vite proxies /api t
 Checks:
 
 ```bash
-cd backend && pytest -q                         # 72 tests, offline
+cd backend && pytest -q                         # 79 tests, offline
 cd backend && python -m scripts.eval --show-scores   # tune the confidence gate on the real index
 cd frontend && npm run lint && npm run build
 ```
@@ -179,11 +179,31 @@ Read these with care:
 
 | Part | Host | How |
 |---|---|---|
-| Backend | Hugging Face Spaces (Docker, free CPU) | New Space → Docker → push `backend/`. Add `GROQ_API_KEY`, `ADMIN_PASSWORD` and `ALLOWED_ORIGINS=https://<your-frontend>` as secrets. Commit `data/index/` or set `AIDDESK_AUTO_INGEST=true`. Render or Railway also work with the same Dockerfile |
-| Frontend | Vercel or Netlify | Root `frontend/`, build `npm run build`, output `dist`. Set `VITE_API_URL=https://<your-space>.hf.space`. `vercel.json` handles SPA routes |
+| Backend | Render (Docker web service, free instance) | New → Web Service → this repo, root directory `backend/`, runtime Docker. Add `GROQ_API_KEY`, `ALLOWED_ORIGINS=https://<your-frontend>` and **`ADMIN_PASSWORD` (required for a public deploy: without it anyone can read the staff log and the questions in it)** as environment variables. `data/index/` is committed, so no ingest runs on the server. Health check path: `/api/health` |
+| Frontend | Vercel or Netlify | Root `frontend/`, build `npm run build`, output `dist`. Set `VITE_API_URL=https://<your-service>.onrender.com`. `vercel.json` handles SPA routes |
 
-The SQLite log resets when a free container restarts. Point `AIDDESK_DATA_DIR` at persistent storage,
-or swap `escalations.py` for Supabase/Postgres, if it needs to persist.
+Limits of Render's free instance (512 MB RAM, 0.1 CPU):
+
+- **Memory fits.** Measured locally (Windows, Python 3.11): peak working set 279 MB at startup
+  and flat at 254 MB after five questions, about 55% of 512 MB. Linux in the container may differ
+  by some tens of MB; keep one uvicorn worker. The Dockerfile limits ONNX Runtime to 1 thread
+  (`OMP_NUM_THREADS=1`, `AIDDESK_EMBED_THREADS=1`); measured with that setting: same 278 MB
+  peak, Windows private memory down from 706 MB to 225 MB, answers unchanged.
+- **It sleeps after 15 minutes idle, and the first request after that is slow.** Startup needs
+  about 5–7 s of CPU (imports ~4 s, embedding model ~2 s, index ~1 s). At 0.1 CPU that is
+  roughly 50–70 s, plus Render's own spin-up, so expect **about 1–1.5 minutes** for the first
+  answer. Each later question needs ~0.1 s of CPU locally (about 1 s at 0.1 CPU) on top of the
+  Groq call. The frontend pings `/api/health` on page load to start the wake-up early; if it
+  hasn't answered within 3 s it shows a "Waking up the demo server" banner and keeps the send
+  button disabled (typing still works) until it does. Requests time out after 150 s.
+- **Per-visitor rate limit.** `/api/ask` and `/api/feedback` each allow 10 requests per minute
+  per IP (`AIDDESK_RATE_LIMIT_PER_MIN`, 0 turns it off), to protect the Groq free-tier quota.
+  Over the limit the API returns 429 and the chat shows a "sending messages too quickly" note.
+  The IP comes from the first `X-Forwarded-For` entry (Render's proxy), which a client can fake,
+  and the counts live in memory, so this is a cost guard, not a security control.
+- **The staff log resets.** The SQLite log lives on the container's disk, which free instances
+  lose on every restart, sleep and redeploy. Swap `escalations.py` for Supabase/Postgres if
+  it needs to persist.
 
 ## API
 
@@ -224,6 +244,9 @@ patched with more prompt rules.
   averaged 3.1 s (slowest 3.3 s). Almost all of it is the Groq call; retrieval and both
   confidence gates take about 0.03 s. Planned fix: stream the answer to the browser (SSE) so
   text appears as it is generated.
+- **Slow first answer on the free host.** The Render free instance sleeps after 15 minutes
+  idle; the first question after that waits about 1–1.5 minutes while the container and the
+  embedding model start (estimate, see Deploy). The staff log is also wiped on each restart.
 - **Stale aid year on the Apply page.** In December 2026 the Apply for Aid page still headlines
   the 2026-27 FAFSA, so "next year's FAFSA" is answered with 2026-27 (the answer does name the year),
   and the casual "wen is the fafsa due for next yr" is handed off because the pages don't cover 2027-28.

@@ -43,8 +43,13 @@ Done (Dec 2026, local git only, no remote yet):
 - README has Results and KNOWN_ISSUES; screenshots retaken on the real index.
 
 Next, in order:
-1. Deploy: backend to Hugging Face Spaces (Docker; `GROQ_API_KEY`, `ADMIN_PASSWORD`,
-   `ALLOWED_ORIGINS` as secrets; `data/index/` is committed), frontend to Vercel (`VITE_API_URL`).
+1. Deploy: backend to Render's free tier (Docker web service, root `backend/`; `GROQ_API_KEY`,
+   `ADMIN_PASSWORD`, `ALLOWED_ORIGINS` as env vars; `data/index/` is committed), frontend to Vercel
+   (`VITE_API_URL`). HF Docker Spaces now need a paid plan. Free Render: 512 MB RAM (we peak
+   ~280 MB locally; keep 1 worker), 0.1 CPU, sleeps after 15 min idle (cold start est. 1–1.5 min),
+   and the SQLite staff log is wiped on every restart/sleep/redeploy.
+   Ready for it: ADMIN_PASSWORD required, ONNX at 1 thread, frontend wakes the server on load
+   (banner after 3 s, 150 s timeout), 10 req/min per IP on /api/ask and /api/feedback (`ratelimit.py`).
 2. Streaming answers (SSE) to hide the ~3 s LLM wait.
 3. Collect real (redacted) student questions from the staff log and build a fresh, unseen eval set
    from them before any more tuning.

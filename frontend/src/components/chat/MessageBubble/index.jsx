@@ -50,18 +50,19 @@ const AssistantBubble = ({ message, onFeedback }) => {
   );
 };
 
-const ErrorBubble = ({ text }) => (
+// title defaults to "server not reachable"; a rate-limit error brings its own title and no detail
+const ErrorBubble = ({ title, text }) => (
   <AssistantShell>
     <Typography color="error" sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
-      <ErrorOutlineIcon fontSize="small" /> {STRINGS.apiDown}
+      <ErrorOutlineIcon fontSize="small" /> {title || STRINGS.apiDown}
     </Typography>
-    <Typography variant="caption" color="text.secondary">{text}</Typography>
+    {text && <Typography variant="caption" color="text.secondary">{text}</Typography>}
   </AssistantShell>
 );
 
 const MessageBubble = ({ message, onFeedback }) => {
   if (message.role === 'user') return <UserBubble text={message.text} />;
-  if (message.role === 'error') return <ErrorBubble text={message.text} />;
+  if (message.role === 'error') return <ErrorBubble title={message.title} text={message.text} />;
   return <AssistantBubble message={message} onFeedback={onFeedback} />;
 };
 

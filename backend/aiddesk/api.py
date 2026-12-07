@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -17,10 +17,12 @@ from .config import get_settings
 from .escalations import Log
 from .llm import check_model
 from .pipeline import AidDesk, Result
+from .ratelimit import MESSAGE as RATE_LIMIT_MESSAGE, RateLimiter, client_ip, retry_after_header
 from .store import FaissStore
 
 settings = get_settings()
 state: dict = {"desk": None, "log": None, "error": None, "llm_error": None}
+limiter = RateLimiter(settings.rate_limit_per_min)
 
 COMMON_QUESTIONS = [
     {"topic": "FAFSA", "q": "When can I submit the FAFSA for next year?"},
@@ -95,6 +97,15 @@ def require_desk() -> AidDesk:
     return state["desk"]
 
 
+def rate_limited(bucket: str):
+    """Dependency: 429 with a friendly message once a visitor goes over the per-minute limit."""
+    def check(request: Request) -> None:
+        wait = limiter.check(client_ip(request), bucket)
+        if wait is not None:
+            raise HTTPException(429, RATE_LIMIT_MESSAGE, headers=retry_after_header(wait))
+    return check
+
+
 def require_admin(x_admin_password: str | None = Header(default=None)) -> None:
     if settings.admin_password and x_admin_password != settings.admin_password:
         raise HTTPException(401, "Wrong or missing staff password")
@@ -123,14 +134,14 @@ def common_questions():
     return COMMON_QUESTIONS
 
 
-@app.post("/api/ask")
+@app.post("/api/ask", dependencies=[Depends(rate_limited("ask"))])
 def ask(body: AskIn, desk: AidDesk = Depends(require_desk)):
     result = desk.ask(body.question)
     log_id = state["log"].record(result)
     return serialize(result, log_id)
 
 
-@app.post("/api/feedback/{log_id}")
+@app.post("/api/feedback/{log_id}", dependencies=[Depends(rate_limited("feedback"))])
 def feedback(log_id: int, body: FeedbackIn):
     state["log"].feedback(log_id, body.helpful)
     return {"ok": True, "escalated": not body.helpful}
