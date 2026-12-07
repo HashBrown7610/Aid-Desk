@@ -12,7 +12,7 @@ from aiddesk.escalations import Log
 from pathlib import Path
 from aiddesk.ingest import apply_source, chunk_pages, html_to_text
 from aiddesk.offices import route
-from aiddesk.pipeline import AidDesk, normalize_citations, tidy_citations
+from aiddesk.pipeline import AidDesk, _tokens, normalize_chat, normalize_citations, tidy_citations
 from aiddesk.safety import is_account_specific, redact
 from aiddesk.store import FaissStore, Hit
 
@@ -108,6 +108,30 @@ def test_llm_answer_with_odd_citations_renders_as_plain_markers(store, settings)
     assert r.status == "answered" and r.citations
     assert "【" not in r.text and "】" not in r.text
     assert r.text == "It opens October 1, 2026[1]. File early [1]."
+
+
+# ---------- casual wording ------------------------------------------------------------------
+def test_chat_spellings_are_normalized_before_coverage():
+    assert _tokens("wen is the fafsa due for next yr??") == _tokens("When is the FAFSA due for next year?")
+    assert _tokens("hey whats depauls school code for the fafsa") == {"school", "code", "fafsa"}
+    assert "hour" in _tokens("hw many hrs is full time") and "hrs" not in _tokens("hw many hrs")
+
+
+def test_filler_words_do_not_count_as_key_terms():
+    assert _tokens("hey lol thanks, do i have to redo the fafsa every year or is once enough") == \
+        {"redo", "fafsa", "year"}
+
+
+def test_off_topic_words_still_count_against_coverage(store):
+    # "parking"/"permit"/"cost" aren't in the aid pages; they must stay key terms, not be dropped
+    q = "hey whats the cost of a parking permit lol"
+    assert {"park", "permit", "cost"} <= _tokens(q)
+    assert AidDesk.coverage(q, store.search(q, 5)) < 0.5
+
+
+def test_chat_normalisation_only_replaces_whole_words():
+    assert normalize_chat("Rural students under max") == "rural students under maximum"
+    assert normalize_chat("u r ok") == "you are ok"
 
 
 def test_system_prompt_has_grounding_rules():

@@ -97,13 +97,41 @@ yet still much many need want know tell please also just really
 lincoln park loop campus chicago student students""".split())  # campus names match everything
 
 
+# Casual wording. Chat spellings and abbreviations map to the real word, so "wen is the fafsa
+# due for next yr" is checked as "when ... year". Filler words carry no topic and are ignored.
+# Nothing is ignored for being absent from the pages: "parking" still counts against coverage.
+CHAT_SPELLINGS = {
+    "wen": "when", "wat": "what", "wats": "what", "whats": "what", "hw": "how", "r": "are",
+    "u": "you", "ur": "your", "yr": "year", "yrs": "years", "hr": "hour", "hrs": "hours",
+    "qtr": "quarter", "sem": "semester", "thru": "through", "abt": "about", "b4": "before",
+    "bc": "because", "cuz": "because", "bcuz": "because", "pls": "please", "plz": "please",
+    "dont": "don't", "doesnt": "doesn't", "didnt": "didn't", "cant": "can't", "wont": "won't",
+    "isnt": "isn't", "hasnt": "hasn't", "havent": "haven't", "wasnt": "wasn't", "im": "i'm",
+    "ive": "i've", "depauls": "depaul", "doc": "document", "docs": "documents",
+    "info": "information", "max": "maximum", "govt": "government", "dept": "department",
+    "undergrad": "undergraduate", "undergrads": "undergraduates", "grad": "graduate",
+    "grads": "graduates", "gonna": "going", "wanna": "want",
+}
+_CHAT_WORD = re.compile(r"\b(" + "|".join(map(re.escape, CHAT_SPELLINGS)) + r")\b")
+FILLER = set("""hey hello thanks thank thx lol lmao omg okay umm btw idk tho though yeah guys
+basically actually literally kinda sorta pretty gotta going some every each once enough than
+then very too own other such into out over again ever even soon maybe anyone someone something
+anything thing things stuff way got have has had through""".split())
+
+
+def normalize_chat(text: str) -> str:
+    """Lower-case and expand chat spellings ("wen" -> "when", "yr" -> "year")."""
+    return _CHAT_WORD.sub(lambda m: CHAT_SPELLINGS[m.group(1)], text.lower())
+
+
 def _stem(w: str) -> str:
     return re.sub(r"(ing|ed|es|s)$", "", w) if len(w) > 4 else w
 
 
 def _tokens(text: str) -> set[str]:
     """Content words, lightly stemmed ("refunds"/"refund", "processed"/"process")."""
-    return {_stem(w) for w in re.findall(r"[a-z0-9]+", text.lower()) if w not in _STOP and len(w) > 2}
+    return {_stem(w) for w in re.findall(r"[a-z0-9]+", normalize_chat(text))
+            if w not in _STOP and w not in FILLER and len(w) > 2}
 
 
 class AidDesk:

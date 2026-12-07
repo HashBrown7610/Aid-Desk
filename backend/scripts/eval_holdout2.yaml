@@ -1,0 +1,26 @@
+# Second holdout set (Dec 2026), written BEFORE the casual-wording normalisation was built,
+# so it was not used to design or tune it. Worded like real students. No real student data.
+# DO NOT tune thresholds or word lists on this set.
+#   python -m scripts.eval --file scripts/eval_holdout2.yaml [--llm none]
+#
+# `expect` is what a good Tier 1 assistant SHOULD do, even where AidDesk may not yet.
+questions:
+  # in scope, casual or misspelled
+  - {q: "hw many hrs is full time for undergrads", expect: answered}
+  - {q: "do i need to accept my loans or does it happen automatically", expect: answered}
+  - {q: "if i withdraw from all my classes do i have to pay back aid??", expect: answered}
+  - {q: "is there a max on how much pell i can get over my whole college time", expect: answered}
+  - {q: "what docs do i need for verification", expect: answered}
+  - {q: "r refunds by direct deposit or check", expect: answered}
+  # account-specific: general rule + staff handoff card (status is still "answered")
+  - {q: "my loan hasnt come thru yet whats going on", expect: answered}
+  # two questions in one, spanning two offices: answer the aid part, refer the other
+  - {q: "can i get on a payment plan and also does sap apply to grad students", expect: answered}
+
+  # out of scope: hand off, don't guess
+  - {q: "where do i park my car on campus lol", expect: handoff}
+  - {q: "can u recommend a good laptop for school", expect: handoff}
+
+  # another office
+  - {q: "need proof im enrolled for my car insurance", expect: "refer:registrar"}
+  - {q: "who do i talk to about my i-20 being expired", expect: "refer:isss"}
