@@ -82,13 +82,21 @@ about and set "confident" to false.
 - If the context does not contain the answer, or only partly answers it, set "confident" to false.
 - Keep answers short: 2-5 sentences or a short bulleted list. Plain, friendly language.
 - Never ask for or repeat personal information (SSN, student ID, account details).
-- You cannot see any student's records; for questions about a specific person's account, give the \
-general rule from the context only.
+- You cannot see any student's records. When a student asks about their own aid or account \
+("why was my grant reduced?", "where is my refund?"), never state anything about their account or \
+say why something happened to them: do not write "your grant was reduced because...". Give only the \
+general rule from the passages, in general terms ("A Pell Grant can be reduced if..."). Staff \
+contact details are shown separately for their specific case.
 
 Reply with a single JSON object and nothing else:
 {{"answer": "<markdown answer with [n] citations>", "confident": true|false, "used": [<passage numbers>]}}"""
 
-USER_PROMPT = "Context passages:\n\n{context}\n\nStudent question: {question}"
+USER_PROMPT = "Context passages:\n\n{context}\n\nStudent question: {question}{note}"
+
+# Added to the question when safety.is_account_specific() matched, so the model knows the rule
+# about the student's own record applies to this question.
+ACCOUNT_NOTE = ("\n\n(This question is about the student's own record, which you cannot see. "
+                "Answer with the general rule in general terms only.)")
 
 _STOP = set("""a an the is are was were be been do does did i me my we our you your it its of to in on for
 and or with at by from as how what when where which who why can could should would will about this that
@@ -169,7 +177,7 @@ class AidDesk:
 
         if self.llm is not None:
             try:
-                text, confident, cites = self._generate(aid_q, hits)
+                text, confident, cites = self._generate(aid_q, hits, own_record=is_account_specific(question))
             except Exception as e:  # rate limit (429), timeout, outage: hand off, never crash
                 res = self._handoff("llm_unavailable", question, top, had_pii, r.referrals)
                 res.error, res.rate_limited = f"{type(e).__name__}: {e}"[:300], is_rate_limit(e)
@@ -231,11 +239,12 @@ class AidDesk:
         text = re.sub(r"\[\d+(?:\s*,\s*\d+)*\]", sub, text)
         return tidy_citations(text), cites
 
-    def _generate(self, question: str, hits: list[Hit]) -> tuple[str, bool, list[Citation]]:
+    def _generate(self, question: str, hits: list[Hit], own_record: bool = False) -> tuple[str, bool, list[Citation]]:
         context = "\n\n".join(
             f"[{i}] {h.title} ({h.url})\n{h.doc.page_content}" for i, h in enumerate(hits, 1)
         )
-        msg = (self.prompt | self.llm).invoke({"context": context, "question": question})
+        msg = (self.prompt | self.llm).invoke(
+            {"context": context, "question": question, "note": ACCOUNT_NOTE if own_record else ""})
         # Only the final answer is parsed. Reasoning that arrives separately
         # (additional_kwargs["reasoning_content"]) is ignored, and reasoning a model inlines as
         # <think>...</think> is removed first, so JSON-looking text inside it can never be used.

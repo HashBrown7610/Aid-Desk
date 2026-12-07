@@ -4,6 +4,7 @@ import json
 
 import pytest
 from langchain_core.documents import Document
+from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
 
 from aiddesk.config import Settings
@@ -141,6 +142,32 @@ def test_system_prompt_has_grounding_rules():
     assert "keep every condition and qualifier" in p and 'do not write "may"' in p
     assert "right after the sentence" in p and "never group citations at the end" in p
     assert "specific aid or academic year" in p
+
+
+def _recording_llm(seen):
+    """A fake model that records the prompt it was given and returns a valid cited answer."""
+    def reply(prompt_value):
+        seen.append(prompt_value.to_messages())
+        return AIMessage(content='{"answer": "A Pell Grant can be reduced if you enroll in fewer '
+                                 'hours [1].", "confident": true, "used": [1]}')
+    return RunnableLambda(reply)
+
+
+def test_own_record_questions_get_the_general_terms_rule(store, settings):
+    seen = []
+    d = AidDesk(store, _recording_llm(seen), "fake", settings)
+    r = d.ask("Why hasn't my refund been processed yet?")  # passes gate 1 on the fixture
+    system, human = seen[0][0].content, seen[0][1].content
+    assert "never state anything about their account" in system
+    assert 'do not write "your grant was reduced because' in system.lower()
+    assert "general rule in general terms only" in human  # the reminder is on this question
+    assert r.handoff_reason == "account_specific" and r.handoff_office is not None  # staff card
+
+
+def test_general_questions_do_not_get_the_own_record_note(store, settings):
+    seen = []
+    AidDesk(store, _recording_llm(seen), "fake", settings).ask("How is financial aid paid out?")
+    assert seen and "general rule in general terms only" not in seen[0][1].content
 
 
 def raising_llm(exc):

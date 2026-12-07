@@ -227,10 +227,6 @@ patched with more prompt rules.
 - **Stale aid year on the Apply page.** In December 2026 the Apply for Aid page still headlines
   the 2026-27 FAFSA, so "next year's FAFSA" is answered with 2026-27 (the answer does name the year),
   and the casual "wen is the fafsa due for next yr" is handed off because the pages don't cover 2027-28.
-- **Personal framing on account-specific answers.** "Why was my Pell grant reduced?" can be
-  answered "Your Pell Grant was reduced because…", which reads as a statement about the
-  student's own record. The staff handoff card is shown, but the wording should stay general
-  ("Pell awards are adjusted by enrollment…").
 - **LLM confidence varies between runs.** At temperature 0, the same question with the same
   passages can be answered in one run and handed off ("not confident") in the next. Holdout
   scores in LLM mode move by about ±1–2 between runs.
@@ -250,6 +246,11 @@ Remaining failure types in the holdout sets (see Results):
 - **"My" questions add a staff card.** "What happens if my FAFSA is selected for verification?"
   is answered with sources *and* the staff handoff card, because "my … selected" looks
   account-specific.
+
+Fixed: account-specific answers used to state facts about the student's own record ("Your Pell
+Grant was reduced because…"). A prompt rule, plus a note added to questions the safety check marks
+as account-specific, now keeps them general ("A Pell Grant can be reduced if…"); 6 of 6 re-checks
+with gpt-oss-120b used general terms, and the staff card still handles the student's own case.
 
 ## License
 
