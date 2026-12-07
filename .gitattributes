@@ -1,0 +1,4 @@
+# Keep LF line endings in the repo and working copy (Dockerfile and Python files run on Linux hosts)
+* text=auto eol=lf
+*.png binary
+*.faiss binary

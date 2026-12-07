@@ -1,0 +1,14 @@
+fastapi>=0.115
+uvicorn[standard]>=0.30
+langchain-core>=0.3
+langchain-text-splitters>=0.3
+langchain-groq>=0.2        # optional: free-tier LLM; swap for langchain-openai / langchain-anthropic
+fastembed>=0.4
+faiss-cpu>=1.8
+scikit-learn>=1.4
+numpy
+requests
+beautifulsoup4
+pypdf
+pyyaml
+python-dotenv

@@ -1,0 +1,265 @@
+"""The answer pipeline: privacy guard -> office router -> retrieval -> confidence gate ->
+grounded generation -> second confidence gate -> handoff / referral decoration.
+
+    from aiddesk.pipeline import AidDesk
+    desk = AidDesk.from_settings()
+    result = desk.ask("When is the FAFSA priority deadline?")
+"""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from typing import Literal, Protocol
+
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.prompts import ChatPromptTemplate
+
+from .config import Settings, get_settings
+from .llm import get_chat_model, is_rate_limit, retry_after
+from .offices import FINANCIAL_AID, Office, route
+from .safety import is_account_specific, redact
+from .store import FaissStore, Hit
+
+Status = Literal["answered", "handoff", "referred"]
+
+
+class Retriever(Protocol):  # anything with this shape can replace FaissStore (e.g. DocuMind)
+    def search(self, query: str, k: int = 5) -> list[Hit]: ...
+
+
+@dataclass
+class Citation:
+    n: int
+    title: str
+    url: str
+
+
+@dataclass
+class Result:
+    status: Status
+    text: str
+    question: str                         # redacted question (safe to log)
+    citations: list[Citation] = field(default_factory=list)
+    referrals: list[Office] = field(default_factory=list)
+    handoff_office: Office | None = None
+    handoff_reason: str | None = None     # low_retrieval | model_unsure | account_specific | referral | llm_unavailable
+    top_score: float = 0.0
+    pii_redacted: bool = False
+    mode: str = ""
+    error: str | None = None              # internal only (LLM failure detail); never sent to the browser
+    rate_limited: bool = False            # the LLM failure was a 429, so a retry later can succeed
+    retry_after: float | None = None      # seconds the provider asked us to wait, if it said
+
+    @property
+    def show_handoff(self) -> bool:
+        return self.handoff_office is not None
+
+
+HANDOFF_COPY = {
+    "low_retrieval": "I couldn't find this in the public DePaul financial aid pages I index, so I won't guess.",
+    "model_unsure": "The pages I found don't clearly answer this, so I won't guess.",
+    "account_specific": "This depends on your own aid record, which only Financial Aid staff can look up.",
+    "llm_unavailable": "I can't answer right now. Please try again in a minute, or contact Financial Aid staff.",
+}
+
+SYSTEM_PROMPT = """You are AidDesk, an UNOFFICIAL demo assistant that answers general (Tier 1) questions \
+about financial aid at DePaul University using ONLY the numbered context passages provided.
+
+Rules:
+- Use only facts stated in the context. Never use outside knowledge, never invent dates, amounts, \
+forms, or policies.
+- Cite every factual sentence with the passage number in square brackets, e.g. [2].
+- If the context does not contain the answer, or only partly answers it, set "confident" to false.
+- Keep answers short: 2-5 sentences or a short bulleted list. Plain, friendly language.
+- Never ask for or repeat personal information (SSN, student ID, account details).
+- You cannot see any student's records; for questions about a specific person's account, give the \
+general rule from the context only.
+
+Reply with a single JSON object and nothing else:
+{{"answer": "<markdown answer with [n] citations>", "confident": true|false, "used": [<passage numbers>]}}"""
+
+USER_PROMPT = "Context passages:\n\n{context}\n\nStudent question: {question}"
+
+_STOP = set("""a an the is are was were be been do does did i me my we our you your it its of to in on for
+and or with at by from as how what when where which who why can could should would will about this that
+there their they any if not no yes get go depaul university hasn haven didn isn don doesn wasn
+yet still much many need want know tell please also just really
+lincoln park loop campus chicago student students""".split())  # campus names match everything
+
+
+def _stem(w: str) -> str:
+    return re.sub(r"(ing|ed|es|s)$", "", w) if len(w) > 4 else w
+
+
+def _tokens(text: str) -> set[str]:
+    """Content words, lightly stemmed ("refunds"/"refund", "processed"/"process")."""
+    return {_stem(w) for w in re.findall(r"[a-z0-9]+", text.lower()) if w not in _STOP and len(w) > 2}
+
+
+class AidDesk:
+    def __init__(self, retriever: Retriever, llm: BaseChatModel | None, mode: str, settings: Settings):
+        self.retriever, self.llm, self.mode, self.s = retriever, llm, mode, settings
+        self.prompt = ChatPromptTemplate.from_messages([("system", SYSTEM_PROMPT), ("human", USER_PROMPT)])
+
+    @classmethod
+    def from_settings(cls, s: Settings | None = None) -> "AidDesk":
+        s = s or get_settings()
+        store = FaissStore.load(s.index_dir, s.fastembed_model)
+        s.embedder = store.meta["embedder"]  # threshold must match how the index was built
+        llm, mode = get_chat_model(s)
+        return cls(store, llm, mode, s)
+
+    # ------------------------------------------------------------------------------
+    def ask(self, raw_question: str) -> Result:
+        question, had_pii = redact(raw_question.strip())
+        r = route(question)
+
+        if r.refer_only:
+            office = r.referrals[0]
+            text = (f"That one is handled by **{office.name}**, not Financial Aid. "
+                    f"They take care of {office.handles}.")
+            return Result("referred", text, question, referrals=r.referrals, handoff_reason="referral",
+                          pii_redacted=had_pii, mode=self.mode)
+
+        hits = self.retriever.search(question, self.s.top_k)
+        top = hits[0].score if hits else 0.0
+        if not self._retrieval_confident(question, hits):
+            return self._handoff("low_retrieval", question, top, had_pii, r.referrals)
+
+        if self.llm is not None:
+            try:
+                text, confident, cites = self._generate(question, hits)
+            except Exception as e:  # rate limit (429), timeout, outage: hand off, never crash
+                res = self._handoff("llm_unavailable", question, top, had_pii, r.referrals)
+                res.error, res.rate_limited = f"{type(e).__name__}: {e}"[:300], is_rate_limit(e)
+                res.retry_after = retry_after(e)
+                return res
+        else:
+            text, confident, cites = self._extractive(question, hits)
+        if not confident or not cites:
+            return self._handoff("model_unsure", question, top, had_pii, r.referrals)
+
+        res = Result("answered", text, question, citations=cites, referrals=r.referrals,
+                     top_score=top, pii_redacted=had_pii, mode=self.mode)
+        if is_account_specific(question):
+            res.handoff_office, res.handoff_reason = FINANCIAL_AID, "account_specific"
+        return res
+
+    # ------------------------------------------------------------------------------
+    @staticmethod
+    def coverage(question: str, hits: list[Hit], n: int = 3) -> float:
+        """Share of the question's key terms that appear in the top-n passages."""
+        q = _tokens(question)
+        if not q:
+            return 0.0
+        found = set().union(*(_tokens(h.doc.page_content) for h in hits[:n])) if hits else set()
+        return len(q & found) / len(q)
+
+    def _retrieval_confident(self, question: str, hits: list[Hit]) -> bool:
+        if not hits or hits[0].score < self.s.min_score:
+            return False
+        if hits[0].score >= self.s.high_score:
+            return True
+        return self.coverage(question, hits) >= self.s.min_coverage
+
+    def _handoff(self, reason: str, question: str, top: float, had_pii: bool, referrals: list[Office]) -> Result:
+        return Result("handoff", HANDOFF_COPY[reason], question, referrals=referrals,
+                      handoff_office=FINANCIAL_AID, handoff_reason=reason, top_score=top,
+                      pii_redacted=had_pii, mode=self.mode)
+
+    @staticmethod
+    def _renumber(text: str, used: list[int], hits: list[Hit]) -> tuple[str, list[Citation]]:
+        """Map the model's passage numbers to a compact 1..m list of distinct pages."""
+        url_to_n: dict[str, int] = {}
+        cites: list[Citation] = []
+        remap: dict[int, int] = {}
+        for i in used:
+            if not 1 <= i <= len(hits):
+                continue
+            h = hits[i - 1]
+            if h.url not in url_to_n:
+                url_to_n[h.url] = len(cites) + 1
+                cites.append(Citation(url_to_n[h.url], h.title, h.url))
+            remap[i] = url_to_n[h.url]
+
+        def sub(m: re.Match) -> str:
+            nums = [int(x) for x in re.findall(r"\d+", m.group(0))]
+            mapped = sorted({remap[n] for n in nums if n in remap})
+            return "".join(f"[{n}]" for n in mapped)
+
+        text = re.sub(r"\[\d+(?:\s*,\s*\d+)*\]", sub, text)
+        return text, cites
+
+    def _generate(self, question: str, hits: list[Hit]) -> tuple[str, bool, list[Citation]]:
+        context = "\n\n".join(
+            f"[{i}] {h.title} ({h.url})\n{h.doc.page_content}" for i, h in enumerate(hits, 1)
+        )
+        msg = (self.prompt | self.llm).invoke({"context": context, "question": question})
+        raw = msg.content if isinstance(msg.content, str) else "".join(
+            p.get("text", "") for p in msg.content if isinstance(p, dict))
+        data = _parse_json(raw)
+        if not data:
+            return "", False, []
+        answer = str(data.get("answer", "")).strip()
+        used = [int(x) for x in data.get("used", []) if str(x).isdigit()]
+        used = used or [int(x) for x in re.findall(r"\[(\d+)\]", answer)]
+        confident = bool(data.get("confident")) and bool(answer)
+        text, cites = self._renumber(answer, used, hits)
+        return text, confident, cites
+
+    def _extractive(self, question: str, hits: list[Hit]) -> tuple[str, bool, list[Citation]]:
+        """No-LLM mode: quote the most relevant sentences, still cited and still gated.
+
+        A quote is one sentence, or a sentence plus the one right before it in the same chunk
+        when the pair shares more key words with the question than either sentence alone
+        ("...complete the FAFSA online. DePaul's university code is 001671."). Either way it
+        needs at least 2 shared key words. This runs only after gate 1 has passed."""
+        q = _tokens(question)
+        scored = []  # (rank, overlap, passage no., sentence ids, text)
+        for i, h in enumerate(hits[:3], 1):
+            body = h.doc.page_content.split("\n", 1)[-1]  # drop the title prefix
+            sents = [s.strip(" •") for s in re.split(r"(?<=[.!?])\s+|\n+", body)]
+            sents = [s if 30 <= len(s) <= 400 else None for s in sents]  # keep positions
+            toks = [_tokens(s) & q if s else set() for s in sents]
+            for j, sent in enumerate(sents):
+                if not sent:
+                    continue
+                if toks[j]:
+                    scored.append((len(toks[j]) + h.score, len(toks[j]), i, {j}, sent))
+                if j and sents[j - 1]:  # only the sentence directly before, same chunk
+                    pair = toks[j - 1] | toks[j]
+                    if len(pair) > max(len(toks[j - 1]), len(toks[j])):
+                        scored.append((len(pair) + h.score, len(pair), i, {j - 1, j},
+                                       f"{sents[j - 1]} {sent}"))
+        scored.sort(key=lambda t: -t[0])
+        picked, used = [], set()
+        for cand in scored:  # don't quote the same sentence twice (alone and in a pair)
+            ids = {(cand[2], j) for j in cand[3]}
+            if ids & used:
+                continue
+            picked.append(cand)
+            used |= ids
+            if len(picked) == 3:
+                break
+        if not picked or picked[0][1] < 2:
+            return "", False, []
+        lines = [f"- {text} [{i}]" for _, _, i, _, text in picked]
+        text = "Here's what the official pages say:\n\n" + "\n".join(lines)
+        text, cites = self._renumber(text, [c[2] for c in picked], hits)
+        return text, True, cites
+
+
+def _parse_json(raw: str) -> dict | None:
+    raw = raw.strip()
+    raw = re.sub(r"^```(?:json)?|```$", "", raw, flags=re.M).strip()
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        m = re.search(r"\{.*\}", raw, re.S)
+        if m:
+            try:
+                return json.loads(m.group(0))
+            except json.JSONDecodeError:
+                return None
+    return None

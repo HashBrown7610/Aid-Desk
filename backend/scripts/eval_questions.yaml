@@ -1,0 +1,26 @@
+# Labelled questions for `python -m scripts.eval`. Written for this demo; no real student data.
+questions:
+  # in scope: should be answered with a source
+  - {q: "When can I submit the FAFSA for next year?", expect: answered}
+  - {q: "What is DePaul's FAFSA school code?", expect: answered}
+  - {q: "How many credit hours count as full-time for graduate aid?", expect: answered}
+  - {q: "How is financial aid paid out?", expect: answered}
+  - {q: "What happens if my FAFSA is selected for verification?", expect: answered}
+  - {q: "How often are refunds processed?", expect: answered}
+  - {q: "Do I need to fill out the FAFSA every year?", expect: answered}   # needs the compliance page (real index)
+  - {q: "What do I need to do to get summer financial aid?", expect: answered}
+  - {q: "What does half-time enrollment mean for my loans?", expect: answered}
+
+  # out of scope for the indexed pages: should hand off, not guess
+  - {q: "How much does a parking permit cost at Lincoln Park?", expect: handoff}
+  - {q: "Who is the best professor for CSC 421?", expect: handoff}
+  - {q: "Can you lend me money for rent?", expect: handoff}
+  - {q: "What is the GPA cutoff for the dean's list?", expect: handoff}
+
+  # belongs to another office: should refer
+  - {q: "Can I work off campus on an F-1 visa?", expect: "refer:isss"}
+  - {q: "I need a travel signature on my I-20", expect: "refer:isss"}
+  - {q: "How do I request an official transcript?", expect: "refer:registrar"}
+  - {q: "I need an enrollment verification letter for my insurance", expect: "refer:registrar"}
+  - {q: "How do I sign up for a payment plan?", expect: "refer:student_accounts"}
+  - {q: "Why do I have a late fee on my ebill?", expect: "refer:student_accounts"}

@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+backend/.env
+backend/data/aiddesk.db
+backend/data/corpus.jsonl
+backend/scripts/results/
+# backend/data/index/ IS committed so the hosted API starts without re-scraping
+
+# Node
+node_modules/
+frontend/dist/
+frontend/.env
+frontend/.env.local
+
+# OS / editor
+.DS_Store
+.vscode/*
+!.vscode/extensions.json

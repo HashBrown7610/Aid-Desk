@@ -1,0 +1,82 @@
+import importlib
+
+import pytest
+from fastapi.testclient import TestClient
+
+
+@pytest.fixture
+def client(store, tmp_path, monkeypatch):
+    store.save(tmp_path / "index")
+    monkeypatch.setenv("AIDDESK_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("AIDDESK_LLM", "none")
+    monkeypatch.setenv("ADMIN_PASSWORD", "staff")
+    import aiddesk.api as api
+    importlib.reload(api)
+    with TestClient(api.app) as c:
+        yield c
+
+
+def test_health(client):
+    h = client.get("/api/health").json()
+    assert h["ok"] and h["index"]["pages"] == 6 and h["admin_protected"]
+
+
+def test_ask_answered_with_sources(client):
+    r = client.post("/api/ask", json={"question": "What is DePaul's FAFSA school code?"}).json()
+    assert r["status"] == "answered" and r["citations"][0]["url"].startswith("https://")
+    assert isinstance(r["id"], int)
+
+
+def test_ask_referral_has_structured_contact(client):
+    r = client.post("/api/ask", json={"question": "Can I work off campus on an F-1 visa?"}).json()
+    assert r["status"] == "referred"
+    assert r["referrals"][0]["email"] == "iss@depaul.edu"
+
+
+def test_handoff(client):
+    r = client.post("/api/ask", json={"question": "How much does a parking permit cost at Lincoln Park?"}).json()
+    assert r["status"] == "handoff" and r["handoff"]["phone"]
+
+
+def test_llm_429_returns_friendly_handoff_not_an_error(client):
+    import aiddesk.api as api
+    from tests.test_pipeline import groq_429, raising_llm
+    api.state["desk"].llm = raising_llm(groq_429())
+    res = client.post("/api/ask", json={"question": "When can I submit the FAFSA for 2027-28?"})
+    assert res.status_code == 200
+    r = res.json()
+    assert r["status"] == "handoff" and r["handoff_reason"] == "llm_unavailable"
+    assert r["handoff"]["name"].startswith("Office of Financial Aid")
+    assert "try again" in r["text"] and "Financial Aid staff" in r["text"]
+    # provider internals never reach the browser
+    assert "RateLimit" not in res.text and "429" not in res.text and "TPM" not in res.text
+    # and it lands in the staff queue with its own reason
+    rows = client.get("/api/admin/interactions", headers={"X-Admin-Password": "staff"}).json()["rows"]
+    assert rows[0]["reason"] == "llm_unavailable"
+
+
+def test_handoff_includes_support_portal_and_current_location(client):
+    r = client.post("/api/ask", json={"question": "How much does a parking permit cost at Lincoln Park?"}).json()
+    h = r["handoff"]
+    assert h["portal"] == "https://my.depaul.edu/mydepaul/s/contact-support-public"
+    assert "Lincoln Park" in h["location"] and "Loop" not in h["location"]
+    # offices without a portal still send the key, so the frontend can check it safely
+    iss = client.post("/api/ask", json={"question": "Can I work off campus on an F-1 visa?"}).json()
+    assert iss["referrals"][0]["portal"] == ""
+
+
+def test_validation(client):
+    assert client.post("/api/ask", json={"question": ""}).status_code == 422
+
+
+def test_admin_requires_password_and_feedback_escalates(client):
+    r = client.post("/api/ask", json={"question": "How often are refunds processed?"}).json()
+    client.post(f"/api/feedback/{r['id']}", json={"helpful": False})
+    assert client.get("/api/admin/interactions").status_code == 401
+    data = client.get("/api/admin/interactions", headers={"X-Admin-Password": "staff"}).json()
+    assert data["stats"]["sent_to_staff"] == 1
+    ok = client.patch(f"/api/admin/interactions/{r['id']}", json={"resolved": True, "staff_note": "ok"},
+                      headers={"X-Admin-Password": "staff"})
+    assert ok.status_code == 200
+    data = client.get("/api/admin/interactions", headers={"X-Admin-Password": "staff"}).json()
+    assert data["stats"]["open"] == 0

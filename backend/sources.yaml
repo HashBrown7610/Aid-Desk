@@ -1,0 +1,63 @@
+# Public DePaul pages AidDesk indexes. Only public, unauthenticated pages belong here.
+# DePaul moved from /admission-and-aid/... to /tuition-and-aid/... (URLs below were checked
+# against the live site in Dec 2026). The ingester follows redirects and cites the final URL.
+# Add or remove pages, then re-run:
+#   python -m aiddesk.ingest
+#
+# topic is used for the sidebar filter and the eval report only.
+# title (optional) overrides the extracted title, e.g. for PDFs whose file host gives them a hash name.
+
+sources:
+  # --- FAFSA / applying -------------------------------------------------------
+  - url: https://www.depaul.edu/tuition-and-aid/financial-aid-overview
+    topic: fafsa
+  - url: https://www.depaul.edu/tuition-and-aid/apply-for-aid
+    topic: fafsa
+  - url: https://www.depaul.edu/tuition-and-aid/financial-aid-overview/qualify-for-aid
+    topic: fafsa
+  # The redesigned apply-for-aid page no longer states the FAFSA school code (001671); this
+  # Driehaus College of Business page does, plus the "file the FAFSA every year" rule.
+  - url: https://business.depaul.edu/admission-aid/tuition-aid
+    topic: fafsa
+
+  # --- Deadlines ---------------------------------------------------------------
+  - url: https://www.depaul.edu/tuition-and-aid/financial-aid-overview/important-dates
+    topic: deadlines
+
+  # --- Required documents / verification ---------------------------------------
+  # These depaul.edu links redirect to a content-hub CDN URL with a hash name; keep the
+  # stable depaul.edu link here. The text inside is for the 2025-26 academic year.
+  - url: https://www.depaul.edu/admission-and-aid/financial-aid/Documents/2026_FAQ_Verification.pdf
+    topic: documents
+    title: Financial Aid Verification Guide (2025-26)
+  - url: https://www.depaul.edu/admission-and-aid/financial-aid/Documents/2026_FAGuide.pdf
+    topic: documents
+    title: Financial Aid Guide (2025-26)
+
+  # --- Enrollment requirements / eligibility / disbursement ----------------------
+  - url: https://www.depaul.edu/tuition-and-aid/financial-aid-and-eligibility
+    topic: enrollment
+  - url: https://www.depaul.edu/tuition-and-aid/financial-aid-and-eligibility/compliance
+    topic: enrollment
+  - url: https://www.depaul.edu/tuition-and-aid/financial-aid-and-eligibility/graduate
+    topic: disbursement
+  - url: https://www.depaul.edu/tuition-and-aid/financial-aid-and-eligibility/undergraduate
+    topic: disbursement
+  - url: https://www.depaul.edu/tuition-and-aid/financial-aid-and-eligibility/sap
+    topic: enrollment
+  - url: https://www.depaul.edu/tuition-and-aid/financial-aid-and-eligibility/limits-maximums
+    topic: enrollment
+
+  # --- Withdrawing / returning aid ---------------------------------------------------
+  - url: https://www.depaul.edu/tuition-and-aid/financial-aid-and-eligibility/withdrawal
+    topic: withdrawal
+  - url: https://www.depaul.edu/tuition-and-aid/financial-aid-and-eligibility/returning-title-iv
+    topic: withdrawal
+
+  # --- How aid is paid out --------------------------------------------------------
+  - url: https://www.depaul.edu/tuition-and-aid/billing-payments/refunds
+    topic: disbursement
+
+  # --- Contact --------------------------------------------------------------------
+  - url: https://www.depaul.edu/tuition-and-aid/financial-aid-forms-and-resources/contact-us
+    topic: contact

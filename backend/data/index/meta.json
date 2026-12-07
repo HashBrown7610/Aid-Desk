@@ -1,0 +1,8 @@
+{
+  "embedder": "fastembed",
+  "model": "BAAI/bge-small-en-v1.5",
+  "dim": 384,
+  "chunks": 118,
+  "pages": 17,
+  "built_at": "2026-12-07T03:55:45+00:00"
+}

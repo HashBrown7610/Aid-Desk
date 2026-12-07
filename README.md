@@ -1,0 +1,172 @@
+# 🎓 AidDesk: a Tier 1 financial aid help desk (demo)
+
+> **Unofficial demo project.** AidDesk is not affiliated with, endorsed by, or operated by DePaul
+> University. It indexes **public** DePaul web pages only, holds **no student data**, and its answers
+> may be out of date. Always confirm with the Office of Financial Aid.
+
+AidDesk answers the general questions a peer financial assistant fields every day (FAFSA, deadlines,
+required documents, enrollment requirements, how aid is paid out) with a source link on every answer.
+It also **knows when to stop**: it hands students to Financial Aid staff when it isn't sure, and points
+them to ISS, the Registrar or Student Accounts when the question belongs there.
+
+**Stack:** React 19 + Vite + MUI · FastAPI · LangChain · FAISS · FastEmbed (bge-small) · Groq/OpenAI/Anthropic (optional)
+
+| Answer with cited sources | Not sure → staff handoff |
+|---|---|
+| ![answer](docs/screenshots/answer.png) | ![handoff](docs/screenshots/handoff.png) |
+| **Another office's question → referral** | **Account-specific + PII redaction** |
+| ![referral](docs/screenshots/referral.png) | ![account](docs/screenshots/account_specific.png) |
+| **Staff escalation log** | **Mobile** |
+| ![admin](docs/screenshots/admin.png) | <img src="docs/screenshots/mobile.png" width="260"> |
+
+<sub>Screenshots were taken in offline test mode (a 6-page TF-IDF fixture index, no LLM). Rebuild the
+real index and retake them before publishing.</sub>
+
+## Features
+
+- **RAG over public aid pages.** `backend/sources.yaml` lists the pages. The ingester follows robots.txt, rate-limits itself, and cleans HTML and PDFs before chunking and embedding into FAISS.
+- **Every answer cites its source.** Numbered citation chips in the text, plus a source list linking to the page. An answer without a valid citation is never shown.
+- **Doesn't guess.** Two confidence checks:
+  1. **Retrieval:** similarity score, plus whether the passages cover the question's key terms.
+  2. **Generation:** the model must say it's confident and cite a passage.
+
+  Failing either shows **Talk to Financial Aid staff** with the office's phone, email and page.
+- **Referrals.** Visa, transcript and billing questions go to ISS, the Registrar or Student Accounts. Mixed questions get an answer *and* a referral.
+- **Account-specific questions.** "Why was *my* grant reduced?" gets the general rule plus a staff handoff, because only staff can see records.
+- **Privacy.** SSNs, 7-digit student IDs, emails, phone and card numbers are redacted on the server before the LLM or the log sees them.
+- **Staff escalation log.** Handoffs, account-specific questions and thumbs-down answers go to a queue that staff review, annotate and resolve. It can be password-protected.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph Frontend [React · Vite · MUI]
+    UI[ChatPage / AdminPage] --> SVC[services/ axios]
+  end
+  SVC -- /api --> API[FastAPI]
+  subgraph Backend [Python]
+    API --> R[Redact PII] --> RT{Office router}
+    RT -- other office --> REF[Referral]
+    RT -- financial aid --> RET[FAISS + bge-small]
+    RET --> G1{Gate 1: score + coverage}
+    G1 -- fail --> H[Staff handoff]
+    G1 -- pass --> LLM[Grounded LLM, JSON + citations]
+    LLM --> G2{Gate 2: confident + cited}
+    G2 -- fail --> H
+    G2 -- pass --> ANS[Answer + sources]
+    H & REF & ANS --> LOG[(SQLite log)]
+  end
+  ING[ingest: sources.yaml → fetch → clean → chunk → embed] --> IDX[(data/index)] --> RET
+```
+
+## Project structure
+
+```
+aiddesk-web/
+├── backend/                      Python API + RAG engine
+│   ├── aiddesk/
+│   │   ├── api.py                FastAPI routes (/api/ask, /api/feedback, /api/admin/*)
+│   │   ├── pipeline.py           redact → route → retrieve → gate → generate → gate
+│   │   ├── ingest.py             fetch public pages → chunk → embed → FAISS
+│   │   ├── store.py              thin FAISS store (swap for any retriever with .search)
+│   │   ├── embeddings.py         FastEmbed + TF-IDF fallback (LangChain Embeddings)
+│   │   ├── offices.py            office directory + referral router
+│   │   ├── safety.py             PII redaction, account-specific detection
+│   │   ├── llm.py                Groq / OpenAI / Anthropic via LangChain, or none
+│   │   ├── escalations.py        SQLite interaction log
+│   │   └── config.py             settings from env / .env
+│   ├── scripts/eval.py           labelled questions for tuning thresholds
+│   ├── tests/                    24 pytest tests (offline)
+│   ├── sources.yaml              the public pages to index
+│   └── Dockerfile
+└── frontend/                     React app
+    └── src/
+        ├── assets/images/        logo
+        ├── components/
+        │   ├── layout/           Header, Footer, Sidebar
+        │   ├── common/           Logo, Disclaimer, StatCard, EmptyState
+        │   ├── buttons/          QuestionButton, ContactButtons
+        │   ├── cards/            OfficeCard, HandoffCard, ReferralCard
+        │   ├── chat/             ChatWindow, MessageBubble, AnswerContent, SourceList,
+        │   │                     ChatInput, TypingIndicator, FeedbackBar, WelcomePanel
+        │   ├── admin/            PasswordGate, StatsRow, EscalationTable
+        │   ├── modals/           StaffNoteModal
+        │   └── index.js          barrel: import { HandoffCard } from '../components'
+        ├── pages/                ChatPage, AdminPage, AboutPage, NotFoundPage
+        ├── layouts/MainLayout/   header + page + footer shell
+        ├── routes/AppRoutes.jsx  lazy-loaded routes
+        ├── services/             apiClient (axios), chatService, adminService
+        ├── hooks/                useChat, useApi, useAdminAuth
+        ├── constants/            routes, all UI strings
+        ├── theme/                colors, MUI theme
+        └── utils/                citations, date formatting
+```
+
+## Run it locally
+
+You need Python 3.11+ and Node 20+. Use two terminals.
+
+**Terminal 1: backend**
+
+```bash
+cd backend
+python -m venv .venv
+.venv\Scripts\activate            # macOS/Linux: source .venv/bin/activate
+pip install -r requirements-dev.txt
+copy .env.example .env            # macOS/Linux: cp .env.example .env   (add GROQ_API_KEY for generated answers)
+python -m aiddesk.ingest          # builds data/index from the public pages (~1 min, first run downloads a 130 MB model)
+uvicorn aiddesk.api:app --reload --port 8000
+```
+
+**Terminal 2: frontend**
+
+```bash
+cd frontend
+npm install
+npm run dev                        # http://localhost:5173  (Vite proxies /api to :8000)
+```
+
+Checks:
+
+```bash
+cd backend && pytest -q                         # 24 tests, offline
+cd backend && python -m scripts.eval --show-scores   # tune the confidence gate on the real index
+cd frontend && npm run lint && npm run build
+```
+
+If real in-scope questions get handed off, lower `AIDDESK_MIN_SCORE_FASTEMBED` (default 0.70). If
+off-topic questions get answers, raise it or raise `AIDDESK_MIN_COVERAGE` (default 0.5).
+
+## Deploy for free
+
+| Part | Host | How |
+|---|---|---|
+| Backend | Hugging Face Spaces (Docker, free CPU) | New Space → Docker → push `backend/`. Add `GROQ_API_KEY`, `ADMIN_PASSWORD` and `ALLOWED_ORIGINS=https://<your-frontend>` as secrets. Commit `data/index/` or set `AIDDESK_AUTO_INGEST=true`. Render or Railway also work with the same Dockerfile |
+| Frontend | Vercel or Netlify | Root `frontend/`, build `npm run build`, output `dist`. Set `VITE_API_URL=https://<your-space>.hf.space`. `vercel.json` handles SPA routes |
+
+The SQLite log resets when a free container restarts. Point `AIDDESK_DATA_DIR` at persistent storage,
+or swap `escalations.py` for Supabase/Postgres, if it needs to persist.
+
+## API
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/health` | index stats, LLM mode, whether admin is protected |
+| GET | `/api/common-questions` | sidebar questions |
+| POST | `/api/ask` `{question}` | answer / handoff / referral |
+| POST | `/api/feedback/{id}` `{helpful}` | thumbs; a thumbs-down escalates |
+| GET | `/api/admin/interactions` | stats + log (header `X-Admin-Password`) |
+| PATCH | `/api/admin/interactions/{id}` `{resolved, staff_note}` | resolve an escalation |
+
+Interactive docs: http://localhost:8000/docs
+
+## Responsible use
+
+- **Public pages only.** The ingester fetches only the listed URLs, honours robots.txt, identifies itself, and waits between requests.
+- **No student data.** Input is redacted on the server, and the app never asks for identifiers.
+- **Not affiliated with DePaul.** The disclaimer is on every screen, and the theme is a neutral teal rather than DePaul colours.
+- **Office contacts.** These were checked against public pages in December 2026. Re-check them before a demo.
+
+## License
+
+MIT
