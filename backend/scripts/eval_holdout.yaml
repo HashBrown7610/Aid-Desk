@@ -1,0 +1,26 @@
+# Holdout questions: worded like real students (typos, casual, two questions in one).
+# Written for this demo; no real student data. DO NOT tune thresholds on this set.
+# It checks whether the settings tuned on eval_questions.yaml generalise.
+#   python -m scripts.eval --file scripts/eval_holdout.yaml [--llm none]
+#
+# `expect` is what a good Tier 1 assistant SHOULD do, even where AidDesk may not yet.
+questions:
+  # in scope, casual or misspelled
+  - {q: "wen is the fafsa due for next yr??", expect: answered}
+  - {q: "do i have to redo the fafsa every year or is once enough", expect: answered}
+  - {q: "hey whats depauls school code for the fafsa", expect: answered}
+  - {q: "how many credits do i need to be half time as an undergrad", expect: answered}
+  - {q: "if i drop a class mid quarter will i lose some of my aid", expect: answered}
+  - {q: "whats SAP and what happens if i dont meet it", expect: answered}
+  # account-specific: general rule + staff handoff card (status is still "answered")
+  - {q: "my pell grant got reduced this quarter why??", expect: answered}
+  # two questions in one, spanning two offices: answer the aid part, refer the other
+  - {q: "can i get a travel signature on my i-20 and also when do aid refunds come out", expect: answered}
+
+  # out of scope: hand off, don't guess
+  - {q: "whats the cost of a parking pass at the loop lol", expect: handoff}
+  - {q: "what are the dining hall hours on weekends", expect: handoff}
+
+  # another office
+  - {q: "how do i get my transcript sent to another school", expect: "refer:registrar"}
+  - {q: "is there a payment plan bc i cant pay tuition all at once", expect: "refer:student_accounts"}

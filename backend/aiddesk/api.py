@@ -15,11 +15,12 @@ from pydantic import BaseModel, Field
 from . import __version__
 from .config import get_settings
 from .escalations import Log
+from .llm import check_model
 from .pipeline import AidDesk, Result
 from .store import FaissStore
 
 settings = get_settings()
-state: dict = {"desk": None, "log": None, "error": None}
+state: dict = {"desk": None, "log": None, "error": None, "llm_error": None}
 
 COMMON_QUESTIONS = [
     {"topic": "FAFSA", "q": "When can I submit the FAFSA for next year?"},
@@ -43,6 +44,8 @@ async def lifespan(_: FastAPI):
             ingest_main([])
         if FaissStore.exists(settings.index_dir):
             state["desk"] = AidDesk.from_settings(settings)
+            if state["desk"].llm is not None:  # a retired model would silently hand off everything
+                state["llm_error"] = check_model(settings)
         else:
             state["error"] = "No index yet. Run `python -m aiddesk.ingest`."
     except Exception as e:  # keep the API up so /api/health can report the problem
@@ -102,9 +105,12 @@ def require_admin(x_admin_password: str | None = Header(default=None)) -> None:
 def health():
     desk = state["desk"]
     meta = getattr(desk.retriever, "meta", {}) if desk else {}
+    llm_error = state["llm_error"]
     return {
-        "ok": desk is not None,
-        "error": state["error"],
+        # not ok if the configured LLM model is unusable: the chat page shows this as a warning
+        "ok": desk is not None and not llm_error,
+        "error": state["error"] or llm_error,
+        "llm_error": llm_error,
         "mode": desk.mode if desk else None,
         "index": {k: meta.get(k) for k in ("pages", "chunks", "built_at", "embedder")},
         "admin_protected": bool(settings.admin_password),

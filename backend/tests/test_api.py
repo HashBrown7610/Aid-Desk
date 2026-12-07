@@ -16,6 +16,23 @@ def client(store, tmp_path, monkeypatch):
         yield c
 
 
+def test_health_reports_a_retired_llm_model(store, tmp_path, monkeypatch):
+    store.save(tmp_path / "index")
+    monkeypatch.setenv("AIDDESK_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("AIDDESK_LLM", "groq")
+    monkeypatch.setenv("GROQ_API_KEY", "test")  # ChatGroq is only constructed; nothing is called
+    monkeypatch.setenv("AIDDESK_GROQ_MODEL", "llama-3.1-8b-instant")
+    import aiddesk.llm
+    monkeypatch.setattr(aiddesk.llm, "check_model",
+                        lambda s: f"LLM model '{s.groq_model}' is not available on Groq (retired or no access)")
+    import aiddesk.api as api
+    importlib.reload(api)
+    with TestClient(api.app) as c:
+        h = c.get("/api/health").json()
+    assert h["ok"] is False
+    assert "llama-3.1-8b-instant" in h["error"] and "not available" in h["llm_error"]
+
+
 def test_health(client):
     h = client.get("/api/health").json()
     assert h["ok"] and h["index"]["pages"] == 6 and h["admin_protected"]

@@ -68,6 +68,21 @@ def test_llm_garbage_output_hands_off(store, settings):
     assert d.ask("When can I submit the FAFSA for 2027-28?").status == "handoff"
 
 
+def test_only_the_final_answer_is_parsed_never_reasoning(store, settings):
+    # A model that inlines its reasoning, with JSON-looking text inside it.
+    llm = FakeListChatModel(responses=[
+        '<think>Draft: {"answer": "It opens in March [2].", "confident": true, "used": [2]}</think>'
+        '{"answer": "It opens October 1, 2026 [1].", "confident": true, "used": [1]}'])
+    r = AidDesk(store, llm, "fake", settings).ask("When can I submit the FAFSA for 2027-28?")
+    assert r.status == "answered" and "October 1, 2026" in r.text and "March" not in r.text
+
+
+def test_unfinished_reasoning_is_not_parsed_as_an_answer(store, settings):
+    llm = FakeListChatModel(responses=['<think>{"answer": "Maybe March [1]", "confident": true, "used": [1]}'])
+    r = AidDesk(store, llm, "fake", settings).ask("When can I submit the FAFSA for 2027-28?")
+    assert r.status == "handoff" and r.handoff_reason == "model_unsure"
+
+
 def raising_llm(exc):
     """A stand-in chat model that fails the way a provider SDK does."""
     def boom(_):

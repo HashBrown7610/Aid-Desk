@@ -134,6 +134,14 @@ cd backend && python -m scripts.eval --show-scores   # tune the confidence gate 
 cd frontend && npm run lint && npm run build
 ```
 
+**LLM model.** With `GROQ_API_KEY` set, AidDesk uses Groq's `openai/gpt-oss-20b` at low reasoning
+effort (reasoning is hidden; only the final JSON answer is parsed). Change it with `AIDDESK_GROQ_MODEL`.
+Groq retires models: if the configured one is gone, `/api/health` returns `ok: false` with the
+models your key can use, and the chat page shows that warning. On the free tier (8,000 tokens/min for
+gpt-oss-20b) the eval waits 18 s between LLM calls and retries 429s, so an LLM run takes a few
+minutes. If Groq fails in the live app (rate limit, outage), students get a "try again or contact
+Financial Aid staff" handoff, never a raw error.
+
 If real in-scope questions get handed off, lower `AIDDESK_MIN_SCORE_FASTEMBED` (default 0.70). If
 off-topic questions get answers, raise it or raise `AIDDESK_MIN_COVERAGE` (default 0.5).
 

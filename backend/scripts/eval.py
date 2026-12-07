@@ -23,9 +23,16 @@ from pathlib import Path
 import yaml
 
 from aiddesk.config import ROOT, get_settings
+from aiddesk.llm import check_model
 from aiddesk.pipeline import AidDesk
 
 RESULTS_DIR = ROOT / "scripts" / "results"
+
+# Groq free tier for openai/gpt-oss-20b (rate-limit headers, Dec 2026): 8,000 tokens/min and
+# 1,000 requests/day. One question is ~1,400 tokens (1,300 prompt + ~70 out at low reasoning);
+# budget ~2,400 so the 1,024-token reply cap fits too: 8,000 / 2,400 = ~3.3 calls/min, so wait
+# ~18 s after each call. 429s are still retried (ask_paced) if the estimate is off.
+LLM_PAUSE_S = 18.0
 
 
 def mode_slug(desk: AidDesk) -> str:
@@ -65,15 +72,17 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--show-scores", action="store_true")
     ap.add_argument("--llm", help="override AIDDESK_LLM for this run, e.g. 'none' or 'groq'")
     ap.add_argument("--pause", type=float, default=None,
-                    help="seconds to wait after each question that used the LLM "
-                         "(default 15 in LLM mode: keeps ~2k-token calls under Groq's ~6k tokens/min)")
+                    help=f"seconds to wait after each question that used the LLM (default {LLM_PAUSE_S:.0f} "
+                         "in LLM mode; see LLM_PAUSE_S)")
     args = ap.parse_args(argv)
 
     s = get_settings()
     if args.llm:
         s.llm_provider = args.llm
     desk = AidDesk.from_settings(s)
-    pause = args.pause if args.pause is not None else (15.0 if desk.llm is not None else 0.0)
+    if desk.llm is not None and (err := check_model(s)):
+        raise SystemExit(f"Not running the eval: {err}")
+    pause = args.pause if args.pause is not None else (LLM_PAUSE_S if desk.llm is not None else 0.0)
     qfile = Path(args.file)
     cases = yaml.safe_load(qfile.read_text(encoding="utf-8"))["questions"]
     ok = 0

@@ -46,7 +46,12 @@ class Settings:
     # LLM provider: auto picks the first key it finds (groq > openai > anthropic);
     # "none" forces extractive mode (no LLM, still cited, still gated).
     llm_provider: str = field(default_factory=lambda: _env("AIDDESK_LLM", "auto"))
-    groq_model: str = field(default_factory=lambda: _env("AIDDESK_GROQ_MODEL", "llama-3.1-8b-instant"))
+    # Groq retires models; /api/health reports it if this one is gone. List what your key can
+    # use with: python -c "import groq; print([m.id for m in groq.Groq().models.list().data])"
+    groq_model: str = field(default_factory=lambda: _env("AIDDESK_GROQ_MODEL", "openai/gpt-oss-20b"))
+    # Reasoning models (gpt-oss) think before answering; "low" keeps a Tier 1 answer fast and
+    # cheap on tokens. Only sent to models that accept it.
+    groq_reasoning_effort: str = field(default_factory=lambda: _env("AIDDESK_GROQ_REASONING_EFFORT", "low"))
     openai_model: str = field(default_factory=lambda: _env("AIDDESK_OPENAI_MODEL", "gpt-4o-mini"))
     anthropic_model: str = field(default_factory=lambda: _env("AIDDESK_ANTHROPIC_MODEL", "claude-haiku-4-5"))
 

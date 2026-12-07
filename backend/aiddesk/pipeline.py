@@ -196,8 +196,12 @@ class AidDesk:
             f"[{i}] {h.title} ({h.url})\n{h.doc.page_content}" for i, h in enumerate(hits, 1)
         )
         msg = (self.prompt | self.llm).invoke({"context": context, "question": question})
+        # Only the final answer is parsed. Reasoning that arrives separately
+        # (additional_kwargs["reasoning_content"]) is ignored, and reasoning a model inlines as
+        # <think>...</think> is removed first, so JSON-looking text inside it can never be used.
         raw = msg.content if isinstance(msg.content, str) else "".join(
-            p.get("text", "") for p in msg.content if isinstance(p, dict))
+            p.get("text", "") for p in msg.content if isinstance(p, dict) and p.get("type", "text") == "text")
+        raw = _THINK.sub("", raw)
         data = _parse_json(raw)
         if not data:
             return "", False, []
@@ -248,6 +252,9 @@ class AidDesk:
         text = "Here's what the official pages say:\n\n" + "\n".join(lines)
         text, cites = self._renumber(text, [c[2] for c in picked], hits)
         return text, True, cites
+
+
+_THINK = re.compile(r"<think>.*?(</think>|$)", re.S | re.I)  # an unclosed block drops the rest
 
 
 def _parse_json(raw: str) -> dict | None:
