@@ -196,6 +196,18 @@ def test_mixed_question_answers_and_refers(desk):
     assert any(o.key == "isss" for o in r.referrals)
 
 
+@pytest.mark.parametrize("q", [
+    "need proof im enrolled for my car insurance",
+    "Can I get proof that I'm enrolled?",
+    "Where do I get proof of enrolment for my landlord?",  # British spelling
+    "I need proof of enrollment",
+    "how do i get an enrollment letter",
+])
+def test_proof_of_enrollment_variants_go_to_registrar(q):
+    r = route(q)
+    assert r.refer_only and r.referrals[0].key == "registrar"
+
+
 def test_route_splits_two_in_one_question():
     r = route("can i get a travel signature on my i-20 and also when do aid refunds come out")
     assert [o.key for o in r.referrals] == ["isss"] and r.is_financial_aid

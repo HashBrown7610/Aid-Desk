@@ -14,13 +14,14 @@ them to ISS, the Registrar or Student Accounts when the question belongs there.
 | Answer with cited sources | Not sure → staff handoff |
 |---|---|
 | ![answer](docs/screenshots/answer.png) | ![handoff](docs/screenshots/handoff.png) |
-| **Another office's question → referral** | **Account-specific + PII redaction** |
-| ![referral](docs/screenshots/referral.png) | ![account](docs/screenshots/account_specific.png) |
-| **Staff escalation log** | **Mobile** |
-| ![admin](docs/screenshots/admin.png) | <img src="docs/screenshots/mobile.png" width="260"> |
+| **Another office's question → referral** | **Two-in-one: answer the aid part, refer the rest** |
+| ![referral](docs/screenshots/referral.png) | ![two-in-one](docs/screenshots/two_in_one.png) |
+| **Account-specific + PII redaction** | **Staff escalation log** |
+| ![account](docs/screenshots/account_specific.png) | ![admin](docs/screenshots/admin.png) |
+| **Mobile** | |
+| <img src="docs/screenshots/mobile.png" width="260"> | |
 
-<sub>Screenshots were taken in offline test mode (a 6-page TF-IDF fixture index, no LLM). Rebuild the
-real index and retake them before publishing.</sub>
+<sub>Screenshots: real index (17 public pages), Groq gpt-oss-120b, December 2026.</sub>
 
 ## Features
 
@@ -76,7 +77,7 @@ aiddesk-web/
 │   │   ├── escalations.py        SQLite interaction log
 │   │   └── config.py             settings from env / .env
 │   ├── scripts/eval.py           labelled questions for tuning thresholds
-│   ├── tests/                    24 pytest tests (offline)
+│   ├── tests/                    72 pytest tests (offline)
 │   ├── sources.yaml              the public pages to index
 │   └── Dockerfile
 └── frontend/                     React app
@@ -129,7 +130,7 @@ npm run dev                        # http://localhost:5173  (Vite proxies /api t
 Checks:
 
 ```bash
-cd backend && pytest -q                         # 24 tests, offline
+cd backend && pytest -q                         # 72 tests, offline
 cd backend && python -m scripts.eval --show-scores   # tune the confidence gate on the real index
 cd frontend && npm run lint && npm run build
 ```
@@ -146,6 +147,33 @@ Financial Aid staff" handoff, never a raw error.
 
 If real in-scope questions get handed off, lower `AIDDESK_MIN_SCORE_FASTEMBED` (default 0.70). If
 off-topic questions get answers, raise it or raise `AIDDESK_MIN_COVERAGE` (default 0.5).
+
+## Results
+
+Measured on the real index (17 public pages) in December 2026. Extractive mode uses no LLM;
+LLM mode uses Groq `openai/gpt-oss-120b`. A question passes if AidDesk does what a good Tier 1
+assistant should: answer with a source, hand off to staff, or refer to the right office.
+
+| Question set | Extractive | LLM (gpt-oss-120b) |
+|---|---|---|
+| Main set, `scripts/eval_questions.yaml` (19) | **19/19** | **19/19** |
+| Holdout 1, `scripts/eval_holdout.yaml` (12, casual wording) | **11/12** | **8–9/12** |
+| Holdout 2, `scripts/eval_holdout2.yaml` (12, casual wording) | **8/12** | **8–10/12** |
+
+Read these with care:
+
+- **The main set was used for tuning** (the 0.70 score threshold), so 19/19 shows the settings
+  work on the questions they were chosen for, not that they generalise.
+- **Both holdout sets have now been seen.** Holdout 1 showed that casual spellings broke the
+  coverage check, which led to the casual-wording step; holdout 2 was written and run as a
+  baseline (7/12 extractive) *before* that step was built, but some abbreviations in the
+  spelling map (hrs, docs, max) also appear in it, so it is not fully independent. A fresh set
+  of real student questions is needed before any further tuning.
+- **LLM results vary by about ±1–2 questions between runs.** The model sometimes marks itself
+  "not confident" on a question it answered in the previous run (same passages, temperature 0).
+  The ranges above are the runs we made; a hand-off in these cases is the safe failure.
+- Every LLM answer in the main set was checked by hand against the passages it cites; the
+  small wording drifts that remain are listed in KNOWN_ISSUES.
 
 ## Deploy for free
 
@@ -197,7 +225,31 @@ patched with more prompt rules.
   confidence gates take about 0.03 s. Planned fix: stream the answer to the browser (SSE) so
   text appears as it is generated.
 - **Stale aid year on the Apply page.** In December 2026 the Apply for Aid page still headlines
-  the 2026-27 FAFSA, so "next year's FAFSA" is answered with 2026-27 (the answer does name the year).
+  the 2026-27 FAFSA, so "next year's FAFSA" is answered with 2026-27 (the answer does name the year),
+  and the casual "wen is the fafsa due for next yr" is handed off because the pages don't cover 2027-28.
+- **Personal framing on account-specific answers.** "Why was my Pell grant reduced?" can be
+  answered "Your Pell Grant was reduced because…", which reads as a statement about the
+  student's own record. The staff handoff card is shown, but the wording should stay general
+  ("Pell awards are adjusted by enrollment…").
+- **LLM confidence varies between runs.** At temperature 0, the same question with the same
+  passages can be answered in one run and handed off ("not confident") in the next. Holdout
+  scores in LLM mode move by about ±1–2 between runs.
+
+Remaining failure types in the holdout sets (see Results):
+
+- **Different vocabulary, not spelling.** "If I drop a class…" gets low coverage because the
+  pages say "withdraw". The casual-wording map deliberately has no synonyms.
+- **Retrieval score just under the cutoff.** "my loan hasnt come thru yet" scores 0.67 (< 0.70),
+  so it hands off before the coverage check.
+- **Extractive mode needs one quotable sentence.** "Is there a max on how much Pell I can get"
+  passes retrieval, but no single sentence (or adjacent pair) shares two key words with it, so
+  extractive mode hands off; LLM mode answers it.
+- **Shared topics route to the other office.** "Are refunds by direct deposit or check?" is
+  referred to Student Accounts because "direct deposit" is theirs. The Refunds page itself
+  sends refund questions to Student Financial Accounts, so this is arguably right.
+- **"My" questions add a staff card.** "What happens if my FAFSA is selected for verification?"
+  is answered with sources *and* the staff handoff card, because "my … selected" looks
+  account-specific.
 
 ## License
 

@@ -31,6 +31,23 @@ with DePaul. Keep the disclaimer, use no DePaul branding or colours, and never a
 - Checks: `pytest -q`, `npm run lint`, `npm run build`
 
 ## Status / next ideas
-- Not yet run against the real index (built only on a fixture). First step: `python -m aiddesk.ingest`, then eval.
-- Ideas: streaming answers (SSE), Spanish UI, persistent log (Supabase), "copy answer" button,
-  dark mode, swapping `FaissStore` for the DocuMind retriever (anything with `.search(q, k) -> list[Hit]`).
+Done (Dec 2026, local git only, no remote yet):
+- Real index from 17 live public pages (`sources.yaml` cleaned; ingest keeps accordion content and
+  whole sentences; per-source `title:`). Threshold tuned to 0.70 on `scripts/eval_questions.yaml`.
+- LLM: Groq `openai/gpt-oss-120b` (low reasoning, hidden), grounding prompt rules, citation clean-up,
+  friendly handoff on any LLM error, `/api/health` flags a retired model. ~3.1 s per answer.
+- Extractive mode can quote two adjacent sentences; casual chat spellings normalised before the
+  coverage check; two-in-one questions answer the aid part and refer the rest.
+- Eval: results saved to `scripts/results/` (gitignored), paced for Groq's free tier, token use
+  recorded. Two holdout sets exist, but both have now been seen: don't tune on them.
+- README has Results and KNOWN_ISSUES; screenshots retaken on the real index.
+
+Next, in order:
+1. Deploy: backend to Hugging Face Spaces (Docker; `GROQ_API_KEY`, `ADMIN_PASSWORD`,
+   `ALLOWED_ORIGINS` as secrets; `data/index/` is committed), frontend to Vercel (`VITE_API_URL`).
+2. Streaming answers (SSE) to hide the ~3 s LLM wait.
+3. Collect real (redacted) student questions from the staff log and build a fresh, unseen eval set
+   from them before any more tuning.
+
+Other ideas: Spanish UI, persistent log (Supabase), "copy answer" button, dark mode, swapping
+`FaissStore` for the DocuMind retriever (anything with `.search(q, k) -> list[Hit]`).

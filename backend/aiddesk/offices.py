@@ -74,7 +74,9 @@ REFERRAL_OFFICES: tuple[Office, ...] = (
         patterns=(
             r"\btranscripts?\b", r"\benrollment verification\b", r"\bdegree verification\b",
             r"\bdiploma\b", r"\bgrade change\b", r"\bchange (my|a) grade\b", r"\bdegree conferral\b",
-            r"\bname change\b", r"\bFERPA\b", r"\bproof of enrollment\b", r"\bregister for (a )?class",
+            r"\bname change\b", r"\bFERPA\b", r"\bregister for (a )?class",
+            # proof of enrollment, worded however students write it
+            r"\bproof of enroll?ment\b", r"\bproof (that )?i'?m enrolled\b", r"\benroll?ment letter\b",
         ),
     ),
     Office(
