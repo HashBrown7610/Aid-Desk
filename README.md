@@ -81,7 +81,7 @@ aiddesk-web/
 │   │   ├── escalations.py        SQLite interaction log
 │   │   └── config.py             settings from env / .env
 │   ├── scripts/eval.py           labelled questions for tuning thresholds
-│   ├── tests/                    100 pytest tests (offline)
+│   ├── tests/                    101 pytest tests (offline)
 │   ├── sources.yaml              the public pages to index
 │   └── Dockerfile
 └── frontend/                     React app
@@ -134,7 +134,7 @@ npm run dev                        # http://localhost:5173  (Vite proxies /api t
 Checks:
 
 ```bash
-cd backend && pytest -q                         # 100 tests, offline
+cd backend && pytest -q                         # 101 tests, offline
 cd backend && python -m scripts.eval --show-scores   # tune the confidence gate on the real index
 cd frontend && npm run lint && npm run build
 ```
