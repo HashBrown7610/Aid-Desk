@@ -113,7 +113,7 @@ def require_admin(x_admin_password: str | None = Header(default=None)) -> None:
 
 # ---------- routes --------------------------------------------------------------------
 @app.get("/api/health")
-def health():
+def health(request: Request):
     desk = state["desk"]
     meta = getattr(desk.retriever, "meta", {}) if desk else {}
     llm_error = state["llm_error"]
@@ -127,6 +127,15 @@ def health():
         "index": {k: meta.get(k) for k in ("pages", "chunks", "built_at", "embedder")},
         "admin_protected": bool(settings.admin_password),
         "version": __version__,
+        # The caller's own request only: the IP the rate limit counts them under, and how many
+        # X-Forwarded-For entries arrived. Used once after deploying to check
+        # AIDDESK_TRUSTED_PROXY_HOPS against what the host's proxy really sends.
+        "client": {
+            "rate_limit_ip": client_ip(request, settings.trusted_proxy_hops),
+            "forwarded_for_entries": len([e for e in request.headers.get("x-forwarded-for", "").split(",")
+                                          if e.strip()]),
+            "trusted_proxy_hops": settings.trusted_proxy_hops,
+        },
     }
 
 

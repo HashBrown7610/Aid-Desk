@@ -152,3 +152,9 @@ def test_health_and_log_show_the_daily_cap_fallback(client):
 
 def test_health_has_no_cap_in_extractive_mode(client):
     assert client.get("/api/health").json()["llm_daily_cap"] is None
+
+
+def test_health_shows_the_callers_own_rate_limit_ip_and_hop_count(client):
+    h = client.get("/api/health", headers={"X-Forwarded-For": "6.6.6.6, 203.0.113.7"}).json()
+    assert h["client"] == {"rate_limit_ip": "203.0.113.7", "forwarded_for_entries": 2, "trusted_proxy_hops": 1}
+    assert client.get("/api/health").json()["client"]["forwarded_for_entries"] == 0
