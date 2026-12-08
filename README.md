@@ -294,8 +294,9 @@ still scores high and is kept:
 - Dropping uncited sentences also drops correct ones the model forgot to cite. In the last run
   the verification answer lost its correct first sentence ("…the Office of Financial Aid will
   request supporting documents…").
-- A trimmed answer can read oddly: the half-time answer became "You must meet *this level* to
-  qualify for most financial-aid programs…" after its first sentence was dropped.
+- **Dangling reference after a dropped sentence.** A later sentence can point back to one that
+  was removed: the half-time answer became "You must meet *this level* to qualify for most
+  financial-aid programs…" after its first sentence (the made-up definition) was dropped.
 - About 40–60 ms per answer locally (max ~170 ms), roughly 0.4–1.7 s at Render's 0.1 CPU.
   Window embeddings are precomputed in `data/index/windows.npz` (2.4 MB; rebuilt by ingest or
   `python -m aiddesk.grounding`).
@@ -329,6 +330,10 @@ appear in the next run. They are noted rather than patched with more prompt rule
 - **Wrong page cited.** One run cited "Apply for Aid" for a sentence from the Verification
   Guide, and "Apply for Aid" for a student-account sentence from "Financial Aid and
   Eligibility". The grounding check now re-points such citations.
+- **Dangling reference after a dropped sentence (e.g. "this level").** When the grounding check
+  drops a sentence, a later one can still refer to it. The half-time answer now reads "You must
+  meet this level to qualify…" with no level stated. The facts shown are still supported; the
+  wording is incomplete. See Grounding check, Other costs.
 - **Answers take about 3 seconds.** With gpt-oss-120b, five questions through `/api/ask`
   averaged 3.1 s (slowest 3.3 s). Almost all of it is the Groq call; retrieval and both
   confidence gates take about 0.03 s. Planned fix: stream the answer to the browser (SSE) so
