@@ -69,7 +69,8 @@ class Settings:
     # Requests per minute per visitor IP on /api/ask and /api/feedback (each counted separately).
     # Guards the Groq free-tier quota on the public deploy; 0 turns it off.
     rate_limit_per_min: int = field(default_factory=lambda: int(_env("AIDDESK_RATE_LIMIT_PER_MIN", "10")))
-    # Proxies in front of the app that append to X-Forwarded-For (Render: 1). The visitor IP is
+    # Proxies in front of the app that append to X-Forwarded-For (Render: 3, measured Dec 2026;
+    # check /api/health -> client after changing hosts). The visitor IP is
     # the entry this many places from the right; 0 ignores the header (no proxy).
     trusted_proxy_hops: int = field(default_factory=lambda: int(_env("AIDDESK_TRUSTED_PROXY_HOPS", "1")))
     # LLM calls allowed per UTC day (Groq free tier: 1,000 requests/day). Past it, answers fall

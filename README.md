@@ -183,7 +183,7 @@ Read these with care:
 
 | Part | Host | How |
 |---|---|---|
-| Backend | Render (Docker web service, free instance) | New → Web Service → this repo, root directory `backend/`, runtime Docker. Add `GROQ_API_KEY`, `ALLOWED_ORIGINS=https://<your-frontend>` and **`ADMIN_PASSWORD` (required for a public deploy: without it anyone can read the staff log and the questions in it)** as environment variables. `data/index/` is committed, so no ingest runs on the server. Health check path: `/api/health` |
+| Backend | Render (Docker web service, free instance) | New → Web Service → this repo, root directory `backend/`, runtime Docker. Add `GROQ_API_KEY`, `AIDDESK_TRUSTED_PROXY_HOPS=3`, `ALLOWED_ORIGINS=https://<your-frontend>` and **`ADMIN_PASSWORD` (required for a public deploy: without it anyone can read the staff log and the questions in it)** as environment variables. `data/index/` is committed, so no ingest runs on the server. Health check path: `/api/health` |
 | Frontend | Vercel or Netlify | Root `frontend/`, build `npm run build`, output `dist`. Set `VITE_API_URL=https://<your-service>.onrender.com`. `vercel.json` handles SPA routes |
 
 Limits of Render's free instance (512 MB RAM, 0.1 CPU):
@@ -204,10 +204,14 @@ Limits of Render's free instance (512 MB RAM, 0.1 CPU):
   per IP (`AIDDESK_RATE_LIMIT_PER_MIN`, 0 turns it off), to protect the Groq free-tier quota.
   Over the limit the API returns 429 and the chat shows a "sending messages too quickly" note.
   The IP is read from `X-Forwarded-For`, counting `AIDDESK_TRUSTED_PROXY_HOPS` entries from the
-  right (default 1, Render's proxy). Entries further left come from the client and are ignored,
-  so a fake header doesn't get around the limit. If the deployed limit looks shared between
-  visitors or easy to dodge, check what Render actually sends and adjust the hop count. Counts live
-  in memory and reset on restart.
+  right. **On Render this must be 3**: measured in December 2026, Render's edge always appends
+  three entries (the visitor, then two of its own proxies), and anything the client sends goes in
+  front of them. With the code default of 1, every visitor shared one internal Render address and
+  one limit. `/api/health` → `client` shows the IP you are counted under and the entry count, so
+  the setting can be re-checked after any hosting change. Entries further left come from the
+  client and are ignored, so a fake header doesn't get around the limit (checked live: 10 requests
+  accepted, the 11th refused, with a different fake header each time). Counts live in memory and
+  reset on restart.
 - **Daily LLM cap.** At most `AIDDESK_LLM_DAILY_CAP` Groq calls per UTC day (default 800, below
   the free tier's 1,000 requests/day; 0 = no cap). Only questions that pass the first confidence
   gate count. Once the cap is reached, answers switch to extractive mode (still cited and gated)
