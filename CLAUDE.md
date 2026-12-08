@@ -32,7 +32,7 @@ with DePaul. Keep the disclaimer, use no DePaul branding or colours, and never a
 - Checks: `pytest -q`, `npm run lint`, `npm run build`
 
 ## Status / next ideas
-Done (Dec 2026, local git only, no remote yet):
+Done (Dec 2026; repo on GitHub at https://github.com/HashBrown7610/Aid-Desk, branch main):
 - Real index from 17 live public pages (`sources.yaml` cleaned; ingest keeps accordion content and
   whole sentences; per-source `title:`). Threshold tuned to 0.70 on `scripts/eval_questions.yaml`.
 - LLM: Groq `openai/gpt-oss-120b` (low reasoning, hidden), grounding prompt rules, citation clean-up,
@@ -47,7 +47,7 @@ Done (Dec 2026, local git only, no remote yet):
   Answer quality is frozen: no more tuning until a fresh eval set of real questions exists.
 
 Next, in order:
-0. Push to GitHub (no remote yet; ask before creating or pushing).
+0. Pushed to GitHub (public). Ask before any push; never force-push main.
 1. Deploy: backend to Render's free tier (Docker web service, root `backend/`; `GROQ_API_KEY`,
    `ADMIN_PASSWORD`, `ALLOWED_ORIGINS` as env vars; `data/index/` is committed), frontend to Vercel
    (`VITE_API_URL`). HF Docker Spaces now need a paid plan. Free Render: 512 MB RAM (we peak
